@@ -31,6 +31,10 @@
    (+ `node` для запекания); загружаемый Metal Toolchain не нужен.
 
 Пять главных рисков — в §4.3. Попутно найден дефект web (`celebrations.js:214`, NaN в окнах при релизе) — §6.
+Документ прошёл одно независимое техническое ревью (вердикт «принять с исправлениями»); все 10 исправлений внесены:
+проверка S1 «видно на экране», painter двумя потоками, часы от старта, зависимости срезов и раздельные библиотеки
+шейдеров, ключ pipeline и кольцо для всех динамических данных, допуски вместо хешей, детерминированная live-страница
+и заранее заданные пороги, загрузка текстур через vImage, `roofFaces` в `sim.json`, небо вместо мелькания `legacy`.
 
 ---
 
@@ -41,8 +45,8 @@
 `?map=1&live=1&lang=ru&follow=1` при загрузке ставит вид «Активность» (`growth.js installGrowthUI`, `mode='activity'`).
 Отсюда три следствия, важные для объёма работ:
 
-- `createGPUCity(canvas,{auto:false,controls:false})` (`live.js:13`): нет панорамы, зума, пробела, `padMesh` не рисуется
-  (`if(auto)draw(padMesh)`, `main.js:182`) — площадки рисует `runtime.js drawPads` через painter.
+- `createGPUCity(canvas,{auto:false,controls:false})` (`live.js:18`): нет панорамы, зума, пробела, `padMesh` не рисуется
+  (`if(auto)draw(padMesh)`, `main.js:185`) — площадки рисует `runtime.js drawPads` через painter.
 - `growth.set(city, enabled=false, districtTone=false)`: тонировка районов, заливка участков (`growthGround`), границы
   районов, `project-identity.js`, перекраска при росте района и `capture-response.js` (пожары, полиция, дым) **не активны**:
   `capture-response.js:184` выходит, пока `districtsVisible` ложно.
@@ -143,6 +147,10 @@ fill/stroke/fillRect, createRadialGradient/createLinearGradient+addColorStop, dr
 точек; полный круг без поворота и без градиента — один квад в режиме 7 (сглаженный круг в шейдере). Вершина 10 float.
 Батч = непрерывная серия с одинаковыми `(texture, lighter?, glow?)`; порядок отрисовки = порядок вызовов. Бюджет —
 2 097 152 float (209 715 вершин, 8 МБ), при превышении исключение.
+Каждый батч в web — отдельный `drawArrays` (`painter.js:74`), а мягкий/резкий меняются внутри одного `trail`
+(`painter.js:65`): у 230 машин это ≈ 460 батчей, у фейерверка на пике — тысячи. Порт пишет два потока (мягкий и
+резкий) и делит батч только при смене текстуры или смешивания внутри потока: порядок в каждом проходе тот же, вызовов —
+единицы (§3.1).
 
 | Режим | Откуда | Фрагмент | Проход |
 |---|---|---|---|
@@ -279,7 +287,8 @@ HUD, ростер, тикер). Всё это — must, кроме интера�
 - `city.bin` — GPU-буферы байт-в-байт как в браузере + потоки подъёма зданий (§3.6). Загрузка: `Data(contentsOf:,
   options:.alwaysMapped)` → `makeBuffer(bytes:length:options:.storageModeShared)`, ~5 мс на 21 МБ.
 - `sim.json` — только то, что нужно симуляции (здания, площадки, крыши, слоты, пути улиц, берег, участки, метаданные
-  окон, `owners` массивом, имена/цвета районов); `commands`, `trees`, `equipment`, `landingPads` не входят.
+  окон, `owners` массивом, имена/цвета районов, `roofFaces` как `[cx, cy, layer]` — по ним `roofDepth` (`main.js:276`)
+  даёт глубину площадок, змеек, посадок и колец); `commands`, `trees`, `equipment`, `landingPads` не входят.
   Ожидаемо ~3,5 МБ, `JSONDecoder` вне главного потока. *ponytail: если декодирование дольше 300 мс на M5 Pro —
   перевести эти таблицы тоже в бинарные секции `city.bin`.*
 
@@ -359,27 +368,35 @@ CityRuntime.shared                           (один на процесс)
   `SimFrame`; остальные view в этом интервале берут готовый. **Почему 1/60:** шлейфы набирают точку раз в >16 мс
   (`runtime.js stepFlyers`), каскад окон — `26·dt`, EMA трафика; при шаге 1/30 шлейфы стали бы вдвое реже и длиннее
   по времени, а детерминизм ГСЧ разошёлся бы с web.
-- Painter заполняет обычный Swift-массив один раз; каждый view копирует его в свой кольцевой буфер (3 слота × 8,4 МБ,
-  `storageModeShared`) при кодировании. Копия ≤ 0,5 мс и снимает межвидовую синхронизацию.
-- Рисуют только view с `running && window != nil && window.occlusionState.contains(.visible) && bounds > 0`.
-  Симуляция живёт, пока работает хотя бы один view.
+- Painter заполняет два Swift-массива один раз — мягкий поток (для glow) и резкий (для основного прохода), у каждого
+  свой список батчей. Каждый view при кодировании копирует в **свой слот кольца всё, что меняется за кадр**: оба потока
+  painter, состояние окон (101 КБ), `traffic[308]`, `lift[3937]`, uniforms. 3 слота (`storageModeShared`, ≈ 8,6 МБ)
+  и семафор на 3: CPU не трогает слот, пока GPU его читает. Копия ≤ 0,5 мс и снимает межвидовую синхронизацию.
+- Время: одна шкала «мс от старта `CityRuntime`» вместо `performance.now` (в шейдер — `Float` секунд от старта, как
+  `t/1000` в web от загрузки страницы); `nowMs()` из `Feed.swift` считает от включения системы и при аптайме в
+  неделю теряет во `float32` шаг до 0,06–0,13 с — отражения и голограмма дёргались бы.
+- Рисуют только view с `running && window != nil && window.occlusionState.contains(.visible) && bounds > 0`; у
+  остальных `nextDrawable()` не вызывается (иначе ожидание до 1 с на главном потоке хоста). `allowsNextDrawableTimeout`
+  включён, время ожидания drawable идёт в диагностику. Симуляция живёт, пока работает хотя бы один view.
 
 ### 3.2 Граф проходов Metal (на видимый view, на кадр)
 
 | # | Проход | Цель | Load / Store | Содержимое |
 |---|---|---|---|---|
-| 0 | загрузка | — | — | painter → кольцо; `state[6333]`, `traffic[308]`, `lift[3937]`, uniforms |
-| 1 | glow | `glowTex` 960×540 `rgba8Unorm`, глубина `depth16Unorm` memoryless, 1× | clear (0,0,0,1)/1 → store / dontCare | terrain, reflections, roads, city, windows, ads, hologram, glow-батчи painter, fog |
+| 0 | загрузка | — | — | слот кольца: оба потока painter, `state[6333]`, `traffic[308]`, `lift[3937]`, uniforms |
+| 1 | glow | `glowTex` 960×540 `rgba8Unorm`, глубина `depth16Unorm` memoryless, 1× | clear (0,0,0,1)/1 → store / dontCare | terrain, reflections, roads, city, windows, ads, hologram, мягкий поток painter, fog |
 | 2 | blurH узкий | `tempTex` | dontCare → store | blur(glowTex, 2/960, 0) |
 | 3 | blurV узкий | `glowTex` | dontCare → store | blur(tempTex, 0, 2/540) |
 | 4 | blurH широкий | `wideTex` | dontCare → store | blur(glowTex, 10/960, 0) |
 | 5 | blurV широкий | `tempTex` | dontCare → store | blur(wideTex, 0, 10/540) |
-| 6 | основной | MSAA 4× `bgra8Unorm` memoryless + `depth32Float` memoryless → resolve в drawable | clear → multisampleResolve | ground, terrain, reflections, roads, city, windows, ads, hologram, резкие батчи painter, combine(glowTex), combine(tempTex) |
+| 6 | основной | MSAA 4× `bgra8Unorm` memoryless + `depth32Float` memoryless → resolve в drawable | clear → multisampleResolve | ground, terrain, reflections, roads, city, windows, ads, hologram, резкий поток painter, combine(glowTex), combine(tempTex) |
 | 7 | (диагностика) | blit drawable → `MTLBuffer` | — | один кадр в PNG (§3.9) |
 
 Состояния: глубина `lessEqual`+запись; `lessEqual` без записи (отражения, голограмма, painter); без глубины (ground,
 fog, combine, blur). Смешивание: нет; `one/one`; `sourceAlpha/one`; `sourceAlpha/oneMinusSourceAlpha` (альфа так же).
-Pipeline-варианты по `sampleCount` (1 для glow, 4 для основного).
+Ключ pipeline = (функции, формат цвета, формат глубины, `sampleCount`, смешивание): glow — `rgba8Unorm`/`depth16Unorm`/1,
+основной — `bgra8Unorm`/`depth32Float`/4, blur — `rgba8Unorm`/нет/1. Батчи painter без текстуры (в web `null`)
+получают белую текстуру 1×1: шейдер с `texture2d` требует привязки.
 
 ### 3.3 Вершинные форматы
 
@@ -400,7 +417,9 @@ Pipeline-варианты по `sampleCount` (1 для glow, 4 для основ
 
 ### 3.4 MSL: эквиваленты
 
-Общий файл (`Common.metal`); исходники `.metal` склеиваются в одну строку при загрузке.
+Общий файл `Common.metal`. Каждый остальной `.metal` (`Static`, `Painter`, `Probe`) компилируется **отдельной**
+библиотекой с `Common.metal` в начале: файлы пишут разные срезы, совпадение имён (`VOut`) или ошибка в одном не
+должны ронять остальные; вершинная и фрагментная функции pipeline могут быть из разных библиотек.
 
 ```metal
 #include <metal_stdlib>
@@ -516,9 +535,11 @@ fragment float4 blur_fs(FOut in [[stage_in]], texture2d<float> art [[texture(0)]
 
 1. Кадр `bgra8Unorm` (не `_srgb`), `CAMetalLayer.colorspace = sRGB`: WebGL смешивает в закодированных значениях, без
    линеаризации. Текстуры `rgba8Unorm` (не `_srgb`).
-2. Текстуры без премультипликации, как WebGL по умолчанию. `MTKTextureLoader`/`CGImage` могут отдать
-   премультиплированные пиксели — декодировать через ImageIO в буфер с `alphaInfo = .last` и проверить тексель на краю
-   спрайта такси. `holo.png` RGB с ICC sRGB: браузер конвертирует в sRGB (то есть оставляет как есть).
+2. Текстуры без премультипликации, как WebGL по умолчанию. `MTKTextureLoader` и `CGBitmapContext` для этого не годятся
+   (контекст RGBA8 без премультипликации не создаётся, а обратное деление портит края спрайтов такси):
+   `vImageBuffer_InitWithCGImage` с форматом `RGBA8888`, альфа `.last` (Accelerate), либо сырые байты
+   `CGImage.dataProvider`, если декодер уже отдал `.last`. Проверка — тексель на краю спрайта такси против PNG.
+   `holo.png` (RGB, ICC sRGB — браузер оставляет значения как есть) расширить до RGBA с A=255.
 3. MSAA 4× в основном проходе (как `antialias:true` в Chrome); glow без MSAA и с `depth16Unorm` — у web там
    `DEPTH_COMPONENT16`, его грубость (смещения 2·10⁻⁶ неразличимы) — часть картинки.
 4. Компиляция MSL без fast-math (`MTLCompileOptions.mathMode = .safe` на macOS 15+, иначе `fastMathEnabled = false`);
@@ -556,10 +577,12 @@ fragment float4 blur_fs(FOut in [[stage_in]], texture2d<float> art [[texture(0)]
 | `live.js` (окна, хабы, камера), `viz.html` (состояние, `focus/moveCamera`, `cityProject`), `render.js LiveCity`, `aquarium.js AquariumLiveCity`, `model.js`, `alerts.js` | `LiveState.swift`, `Windows.swift`, `Camera.swift` | 1000 |
 | `celebrations.js`, `district-work.js` | `Celebrations.swift`, `DistrictWork.swift` | 900 |
 
-Правила детерминизма: `Mulberry` и `jsHash` уже есть в `CityModel.swift` (бит-в-бит с JS); тот же порядок вызовов
-`live.rand()` (`mulberry(14814)`), `rng(seed)` из celebrations/district-work, `fxSeed=7` посадок; время — одна
-монотонная шкала мс (`nowMs()` из `Feed.swift`) для «performance.now» и `Date` для журнала; `reduce motion` =
-`NSWorkspace.shared.accessibilityDisplayShouldReduceMotion` во всех местах, где web спрашивает `matchMedia`.
+Правила детерминизма: `Mulberry`, `jsHash` и `jsHypot` (повтор `Math.hypot` из V8) уже есть в `CityModel.swift`;
+везде, где JS зовёт `Math.hypot`, — `jsHypot`. Тот же порядок вызовов `live.rand()` (`mulberry(14814)`), `rng(seed)`
+из celebrations/district-work, `fxSeed=7` посадок; время — шкала «мс от старта `CityRuntime`» (§3.1) для
+`performance.now` и `Date` для журнала; `reduce motion` = `NSWorkspace.shared.accessibilityDisplayShouldReduceMotion`
+во всех местах, где web спрашивает `matchMedia`. sin/cos/pow/exp в V8 и libm macOS не обязаны совпадать до бита,
+поэтому паритет сравнивается с допуском, а не хешем (§5.1).
 Каждый Swift-файл в шапке хранит SHA-256 своего JS-источника (`// PORTED_FROM viz/assets/gl/runtime.js sha256:…`);
 тест паритета сообщает, если JS ушёл вперёд — так видно, что порт отстал, а сборка не ломается.
 
@@ -597,7 +620,9 @@ fragment float4 blur_fs(FOut in [[stage_in]], texture2d<float> art [[texture(0)]
 - Переключатель режима — новый ключ `renderer` в `dev.delamain.saver`: `legacy` (по умолчанию до S8) / `metal`.
   В режиме `metal` запасной `legacy` включается, если нет Metal-устройства, не собрались шейдеры, нет `city.bin`/`sim.json`,
   или сервер не ответил на `/state` 15 с; при пропаже сервера >60 с — снова `legacy`, при возврате — `metal`.
-  Пороги — предложение (§6).
+  Пороги — предложение (§6). Пока ресурсы грузятся и первый `/state` не пришёл, Metal-слой показывает градиент неба
+  (`ground`) и строку «подключаюсь…» в HUD, а не старый город: иначе каждый запуск начинался бы с мелькания другого
+  стиля, и два Feed работали бы одновременно. `legacy` — только при настоящем отказе.
 - Feed: в режиме `metal` один на процесс (`CityRuntime`); старый view в режиме `legacy` держит свой (как сейчас);
   одновременно они не работают.
 - Диагностика (ключ `diagnostics`): к опросу `/state` добавить `renderer, fps, cpu_ms (симуляция+painter), gpu_ms
@@ -614,24 +639,35 @@ viz/saver/
   METAL-PORT.md                 этот документ
   metal/
     bake.mjs                    запекание city.bin + sim.json (S2)
+    stub-webgl.mjs              записывающая заглушка WebGL2 + загрузчик JS-модулей в vm; её используют bake.mjs и все
+                                тесты паритета (S2, первым коммитом)
     LiveView.swift              DelamainLiveView: жизненный цикл, режимы, часы, диагностика, дамп кадра (S1)
-    Contracts.swift             общие протоколы и типы: PainterAPI, SimModule, SimFrame, LiveWorld (S1, заморожены)
+    Contracts.swift             общие протоколы и типы (S1, заморожены): PainterAPI, SimModule, SimFrame, LiveWorld и
+                                точки расширения, которые уже вызывают LiveView/Renderer/metal-frame —
+                                HUDProvider (подписи и панели), PainterPass (два потока painter в проходах),
+                                FrameScenario (сценарий кадра для metal-frame); срез добавляет реализацию своим файлом,
+                                чужие файлы не правит
     Runtime.swift               CityRuntime: устройство, pipelines, загрузка ресурсов, шаг симуляции (S1 каркас, S8)
     Renderer.swift              CityRenderer: CAMetalLayer, цели, граф проходов (S1 каркас, S2)
     SceneData.swift             чтение city.bin и sim.json (S2)
-    Common.metal, Static.metal  перенос, solid/road/win/ad/reflection/fog/ground/hologram/blur/combine (S2)
+    Common.metal                перенос, gl_mod, gl_smoothstep, общие структуры (S1)
+    Static.metal                solid/road/win/ad/reflection/fog/ground/hologram/blur/combine (S2)
     Painter.swift, Painter.metal                                                          (S3)
     LiveState.swift, Camera.swift, Windows.swift, HUD.swift                               (S4)
     Aquarium.swift, Flight.swift, Lighting.swift                                          (S5)
     Hubs.swift, Growth.swift                                                              (S6)
     Celebrations.swift, DistrictWork.swift                                                (S7)
-    tests/
-      bake-check.mjs            структура и хеши city.bin (S2)
-      metal-frame.swift         CLI: city.bin + шейдеры → PNG при заданных камере и времени, без хоста (S2)
-      ref.html, capture-ref.cjs эталон WebGL: main.js с auto:false, рендер в момент T, чтение пикселей (S2)
+    tests/                      у каждого среза свои файлы с префиксом; общие — только для чтения
+      s2-bake-check.mjs         структура и хеши city.bin
+      metal-frame.swift         CLI: city.bin + шейдеры + FrameScenario → PNG при заданных камере и времени, без хоста (S2)
+      s2-ref.html, s2-capture-ref.cjs   эталон WebGL: main.js с auto:false, рендер в момент T, чтение пикселей (S2)
       compare.py                метрики + контактный лист (S2)
-      painter-parity.mjs        один сценарий вызовов → JS-поток вершин vs Swift (S3)
-      sim-parity.mjs, sim-dump.swift   чистые функции и сценарии JS vs Swift (S4–S7, каждый свои кейсы)
+      fixtures/                 записанные /state, /city, /history?hours=168 и сценарий строк журнала (S4, первым коммитом)
+      s3-painter-parity.mjs, s3-scenario.swift                         (S3)
+      s4-state-parity.mjs, s4-dump.swift                               (S4)
+      s5-sim-parity.mjs, s5-dump.swift, s5-scenario.swift              (S5)
+      s6-…, s7-…                                                       (S6, S7 так же)
+      live-ref.cjs              детерминированные кадры live-страницы по образцу viz/tests/gl/default-parity.cjs (S8)
 ```
 
 ### 3.11 Сборка (`viz/build.sh`, без Xcode-проекта)
@@ -640,7 +676,8 @@ viz/saver/
   с понятным сообщением (новая зависимость, отметить в README).
 - `swiftc … saver/*.swift saver/metal/*.swift` + `-framework Metal -framework QuartzCore` (Metal добавить).
 - `cp saver/metal/*.metal`, `assets/gl/art/*.png`, `assets/holo.png` в `Resources`.
-- **Шейдеры компилируются при запуске**: `device.makeLibrary(source:options:)` из склеенных `.metal`. Почему не
+- **Шейдеры компилируются при запуске**: `device.makeLibrary(source:options:)`, по библиотеке на файл с `Common.metal`
+  в начале (§3.4). Почему не
   `xcrun metal`/`metallib` при сборке: на этой машине `metal` — отдельно загружаемый Metal Toolchain (cryptex
   MobileAsset), у Command Line Tools его может не быть; компиляция при запуске стоит ~0,1–0,3 с один раз на процесс и
   кешируется системой; ошибка компиляции → режим `legacy` + строка в диагностике. Проверка без хоста — `metal-frame`
@@ -653,10 +690,10 @@ viz/saver/
 |---|---|---|
 | GPU на видимый view | ≤ 6 мс/кадр | ~252 тыс. статических треугольников × 2 прохода (glow 0,5 Мп, основной 7,7 Мп), painter ≤ 210 тыс. вершин, MSAA на тайловой памяти (memoryless) |
 | CPU симуляция (2 шага по 1/60) + painter | ≤ 4 мс/кадр | те же алгоритмы, что в V8; тесселяция без аллокаций, запись прямо в массив |
-| CPU кодирование и загрузка, на view | ≤ 1 мс | ≤ 8,4 МБ memcpy + ~45 draw call |
+| CPU кодирование и загрузка, на view | ≤ 1 мс | ≤ 8,6 МБ memcpy; 42 статических вызова + единицы батчей двух потоков painter (не сотни, как в web, §1.5) |
 | Процесс в среднем | ≤ 15 % одного ядра при одном видимом view, ≤ 25 % при двух | против ~95 % у WKWebView с rAF-шимом |
 | Память GPU | статика 21,3 МБ; drawable 3 × 30,9 МБ на видимый view; glow 3 × 2,1 МБ; MSAA memoryless | ≈ 120 МБ на видимый view |
-| Старт до первого кадра города | ≤ 1,5 с (MSL ≤ 0,3 с, `city.bin` ≤ 0,05 с, `sim.json` ≤ 0,3 с вне главного потока) | пока не готово — показывается `legacy` |
+| Старт до первого кадра города | ≤ 1,5 с (MSL ≤ 0,3 с, `city.bin` ≤ 0,05 с, `sim.json` ≤ 0,3 с вне главного потока) | пока не готово — небо и «подключаюсь…» (§3.9) |
 | Ритм | 30 кадров/с, p95 интервала ≤ 40 мс | ProMotion: рывки Metal при 60 fps в полноэкранном режиме известны (Apple Developer Forums 733033) — проверить 30 в S1 |
 
 Цифры — цели для проверки, а не замеры: S1 калибрует их синтетикой в хосте, S8 подтверждает на реальном городе.
@@ -665,83 +702,102 @@ viz/saver/
 
 ## 4. План срезов
 
-### 4.1 Порядок
+### 4.1 Порядок и зависимости
 
 ```
-S1 (хост + каркас + контракты) ──┬─ S2 (запекание + статический город) ──┐
-                                  ├─ S3 (painter) ───────────────────────┤
-                                  └─ S4 (состояние, Feed, камера, HUD) ──┤
-          после заморозки Contracts.swift: S5, S6, S7 параллельно ───────┴─ S8 (сборка целого, приёмка)
+S1 хост + каркас + Contracts ─┬─ S2 запекание, stub-webgl, статический город, metal-frame ─┬─ S3 painter ─┐
+                              └─ S4 состояние, Feed, камера, HUD, fixtures ────────────────┤             │
+            код S5, S6, S7 — параллельно после первых коммитов S2 (stub, sim.json) и S4 (fixtures);  │
+            их визуальные DoD — только после слияния S2 + S3 + S4 ────────────────────────────────┴─ S8
 ```
 
-S1 — ворота: если CAMetalLayer в хосте не работает, остальное не начинается, вопрос возвращается владельцу.
+- S1 — ворота: если `CAMetalLayer` в хосте не виден на экране, остальное не начинается, вопрос возвращается владельцу.
+- Первые коммиты, которых ждут другие: S1 — `Contracts.swift`; S2 — `stub-webgl.mjs` и типы `sim.json`;
+  S4 — `tests/fixtures/` и `LiveWorld` в реализации.
+- S5 использует `hubShape` (масштаб хаба для стен прибытия) из S6: до слияния S6 — тождественная заглушка.
+- Пороги пиксельного сравнения (§5.3) зафиксированы этим документом до начала S2; ослабить их может только ревьюер
+  или владелец, с записью причины.
 
 ### 4.2 Срезы
 
 **S1. Проверка хоста и каркас.** Файлы: `metal/LiveView.swift`, `metal/Runtime.swift` (каркас), `metal/Renderer.swift`
-(каркас), `metal/Contracts.swift`, `metal/Probe.metal`, `Info.plist`, `build.sh`, `@objc`-имя в `DelamainSaver.swift`.
+(каркас), `metal/Contracts.swift`, `metal/Common.metal`, `metal/Probe.metal`, `Info.plist`, `build.sh`, `@objc`-имя в
+`DelamainSaver.swift`.
 Что делает: `DelamainLiveView` с ключом `renderer`; в `metal` — `CAMetalLayer`, анимированная тест-карта (сетка,
-градиент, движущийся квадрат, счётчик кадров), синтетическая нагрузка (250 тыс. треугольников + MSAA 4× + 5 проходов
-960×540, повторяющих граф §3.2), `CATextLayer` поверх с `presentsWithTransaction`, компиляция MSL при запуске, дамп кадра
-через blit, диагностика §3.9, запасной `legacy`. `Contracts.swift` фиксирует API painter (зеркало `painter.js`),
-`SimModule {update(now:dt:); draw(now:painter:)}`, `SimFrame`, `LiveWorld` (что S5–S7 читают из S4).
+градиент, движущийся квадрат, крупный счётчик кадров), синтетическая нагрузка (250 тыс. треугольников + MSAA 4× +
+проходы 960×540 по графу §3.2), `CATextLayer` поверх с `presentsWithTransaction`, компиляция MSL при запуске, дамп кадра
+через blit, диагностика §3.9 (включая ожидание `nextDrawable`), запасной `legacy`. `Contracts.swift` фиксирует
+`PainterAPI` (зеркало `painter.js`), `SimModule {update(now:dt:); draw(now:painter:)}`, `SimFrame`, `LiveWorld`
+(что S5–S7 читают из S4) и точки расширения `HUDProvider`, `PainterPass`, `FrameScenario` (§3.10).
 DoD:
-1. Внутри настоящего `legacyScreenSaver` на macOS 26.6 PNG из `$TMPDIR` контейнера показывает тест-карту и текст
-   оверлея; два PNG с разницей ≥ 2 с отличаются (кадры идут).
-2. 60 с показа: в логе `hub-viz -v` пинги `fps ≥ 29`, `gpu_ms`, `cpu_ms`, видимость каждого view; CPU процесса
-   по `ps` (только чтение) записан.
-3. Превью в Системных настройках рисует без падений.
-4. После выхода из заставки процесс не рисует (пинги прекращаются, CPU ≈ 0) — проверка `willstop`.
-5. С `renderer=legacy` поведение прежнее; при сломанном шейдере (тестовый ключ) включается `legacy`.
+1. **Видно на экране**, на каждом дисплее: снимок `screencapture -x` во время показа (разрешение «Запись экрана»
+   для терминала даёт владелец) или фото/видео владельца, где виден движущийся квадрат, и счётчик кадров на экране
+   совпадает со счётчиком в PNG-дампе того же момента. Один только дамп этого не доказывает: он читает drawable, а не
+   экран — именно так незаметно «работал» бы WKWebView.
+2. PNG из `$TMPDIR` контейнера показывает тест-карту и текст оверлея; два дампа с разницей ≥ 2 с различаются.
+3. 60 с показа: в логе `hub-viz -v` пинги `fps ≥ 29`, `gpu_ms`, `cpu_ms`, `drawable_wait_ms` p95 и максимум, видимость
+   каждого view; CPU процесса по `ps` (только чтение) записан.
+4. Превью в Системных настройках рисует без падений.
+5. После выхода из заставки процесс не рисует (пинги прекращаются, CPU ≈ 0) — проверка `willstop`.
+6. Пинг показывает `time` шейдера < 10 в первые секунды показа: часы — от старта `CityRuntime`, не от включения
+   системы (§3.1).
+7. С `renderer=legacy` поведение прежнее; при сломанном шейдере (тестовый ключ) включается `legacy`.
 Ограничение: установка в `~/Library/Screen Savers` и остановка `legacyScreenSaver` по pid — действия владельца или с
 его явного разрешения; срез готовит сборку, шаги и скрипт проверки, но сам их не выполняет без разрешения.
 
-**S2. Запекание и статический город.** Файлы: `metal/bake.mjs`, `metal/SceneData.swift`, `metal/Common.metal`,
-`metal/Static.metal`, `metal/Renderer.swift` (проходы), `tests/bake-check.mjs`, `tests/metal-frame.swift`,
-`tests/ref.html`, `tests/capture-ref.cjs`, `tests/compare.py`.
-DoD: `bake.mjs` воспроизводит размеры §1.10 и падает при изменённом формате; `SceneData` загружает `city.bin` и
-`sim.json` (типы `sim.json` заморожены первым коммитом — их ждут S4–S7); `metal-frame` рисует город при `lift = 0`,
-состоянии окон `winState0`, `traffic = 0`; сравнение с эталоном WebGL (§5) на видах `home`, `plaza 3×`, `towers 6×` при
-T = 1000 и 5300 мс проходит пороги §5.3; контактный лист сохранён.
+**S2. Запекание и статический город.** Файлы: `metal/stub-webgl.mjs`, `metal/bake.mjs`, `metal/SceneData.swift`,
+`metal/Static.metal`, `metal/Renderer.swift` (проходы, после каркаса S1), `tests/s2-*`, `tests/metal-frame.swift`,
+`tests/compare.py`. Зависит от S1.
+DoD: `bake.mjs` воспроизводит размеры §1.10 и падает при изменённом формате; первым коммитом — `stub-webgl.mjs` и
+замороженные типы `sim.json`; `SceneData` загружает `city.bin` и `sim.json`; `metal-frame` рисует город при `lift = 0`,
+`winState0`, `traffic = 0`; на видах `home`, `plaza 3×`, `towers 6×` при T = 1000 и 5300 мс сравнение с эталоном WebGL
+(§5.2) проходит пороги статики §5.3; контактный лист сохранён.
 
-**S3. Painter.** Файлы: `metal/Painter.swift`, `metal/Painter.metal`, `tests/painter-parity.mjs`.
+**S3. Painter.** Файлы: `metal/Painter.swift`, `metal/Painter.metal`, `tests/s3-*`. Зависит от S2 (`stub-webgl.mjs`,
+проходы `Renderer`, `metal-frame`) и `PainterPass` из S1.
 DoD: сценарий из ≥ 40 вызовов (все фигуры, оба градиента, ленты с закрытием и концами, `trail`, `uplight`, круг
-режима 7, `drawImage`, `save/restore/translate/scale/rotate`, `lighter`) даёт в JS и Swift одинаковое число вершин и
-батчей, |Δ| ≤ 1e-4; тест-карта painter поверх статического города в `metal-frame` проходит пороги §5.3; 210 тыс.
-вершин тесселируются ≤ 3 мс (`-O`, M5 Pro).
+режима 7, `drawImage`, `save/restore/translate/scale/rotate`, `lighter`) даёт в Swift те же **потоки каждого прохода**
+(мягкий и резкий), что JS-поток, разложенный по флагу `glow` батчей: то же число вершин, |Δ| ≤ 1e-4; число батчей в
+каждом потоке = числу смен текстуры/смешивания; тест-карта painter поверх статики в `metal-frame` проходит пороги painter
+§5.3; 210 тыс. вершин тесселируются ≤ 3 мс (`-O`, M5 Pro).
 
 **S4. Состояние, Feed, камера, HUD.** Файлы: `metal/LiveState.swift`, `metal/Camera.swift`, `metal/Windows.swift`,
-`metal/HUD.swift`, правки `Feed.swift` (поле `celebrations`, `/history?hours=168`, `/city`).
-DoD: на записанной фикстуре (`viz/tests/gl/serve.py`, 30 работников) Swift и JS (`sim-parity.mjs` в Node с теми же
-входами) дают одинаковые стадии, хабы (здание, `ctx`, вопросы), кабины, тепло районов, открытые тревоги, проект стадии
-(включая `codex-backlog-20261023`); `updateWindows`/`cascade` при фиксированных шагах дают одинаковые массивы
-состояния; камера `focus/moveCamera/clampCamera/cameraView` совпадает с JS на скрипте событий до 1e-9; HUD,
-ростер, тикер, подписи районов, вывески хабов и табличка владельца видны в дампе кадра S1-пути.
+`metal/HUD.swift`, правки `Feed.swift` (поле `celebrations`, `/history?hours=168`, `/city`), `tests/fixtures/`,
+`tests/s4-*`. Зависит от S1.
+DoD: фикстура записана один раз в файлы (`/state`, `/city`, `/history?hours=168` с `viz/tests/gl/serve.py` + сценарий
+строк журнала с метками времени) и кормит обе стороны; на ней Swift и JS (`s4-state-parity.mjs`, модули в `vm`)
+дают одинаковые стадии, хабы (здание, `ctx`, вопросы), кабины, тепло районов (допуск 1e-9), открытые тревоги, проект
+стадии (включая `codex-backlog-20261023`); `updateWindows`/`cascade` при шаге 1/60 дают массивы состояния окон с
+|Δ| ≤ 1e-6; камера `focus/moveCamera/clampCamera/cameraView` совпадает с JS на скрипте событий до 1e-9;
+`HUDProvider` выдаёт бренд, строку машин, LIVE, легенду, ростер, тикер, названия районов, вывески хабов и табличку
+владельца — видны в дампе кадра пути S1.
 
 **S5. Такси, машины, площадки, эффекты прибытия.** Файлы: `metal/Aquarium.swift`, `metal/Flight.swift`,
-`metal/Lighting.swift`.
+`metal/Lighting.swift`, `tests/s5-*`. Код — после первых коммитов S2 и S4; визуальный DoD — после слияния S2+S3+S4.
 DoD: `flight.plan/sample/ceiling`, `updateRoadTraffic`, `createArrivalWalls`, `arrivalFrame`, `landing.*` совпадают с JS
-(1e-9) на 200 случайных входах; сценарий «30 работников, 60 строк журнала, 120 с при шаге 1/60» в `sim-parity`
-совпадает по позициям такси, занятости слотов, моментам посадок и хешу потока вершин painter на каждом 30-м кадре;
-в `metal-frame` видны машины, площадки, такси, шлейфы, контейнер, змейки, свет на стенах, посадка, тревоги.
+(1e-9) на 200 случайных входах; сценарий фикстуры (30 работников, 60 строк журнала, 120 с, шаг 1/60) в
+`s5-sim-parity.mjs` совпадает по числу вызовов ГСЧ, позициям такси (1e-6), занятости слотов, моментам посадок (±1 шаг) и
+потокам painter на каждом 30-м шаге (то же число вершин, |Δ| ≤ 1e-4); первое расхождение — в отчёт; кадры сценария в
+`metal-frame` против детерминированной live-страницы (§5.2) проходят пороги живых сцен §5.3.
 
-**S6. Хабы, рост, подъём зданий.** Файлы: `metal/Hubs.swift`, `metal/Growth.swift`.
+**S6. Хабы, рост, подъём зданий.** Файлы: `metal/Hubs.swift`, `metal/Growth.swift`, `tests/s6-*`. Как S5.
 DoD: `hubHeightFactor, scalableHub, scaledBuilding, raiseClearance, hubGeometry, hubSignal, liftPoint, displayColour`
-совпадают с JS; `lift[]` совпадает с `growth.point` для всех 3937 зданий на снимке `/city` фикстуры; анимация роста
-(3 с, 10 с между изменениями, reduce motion — сразу) совпадает с `main.js hubHeights`; кадр хаба (свежий, 175k с
-вопросом, 350k, закрытый) сравним с `viz/tests/gl/hub-height-headless.cjs`.
+совпадают с JS (1e-9); `lift[]` совпадает с `growth.point` для всех 3937 зданий на `/city` фикстуры; анимация роста
+(3 с, 10 с между изменениями, reduce motion — сразу) совпадает с `main.js hubHeights` (1e-9); кадры четырёх хабов
+(свежий, 175k с вопросом, 350k, закрытый) по образцу `viz/tests/gl/hub-height-headless.cjs` проходят пороги живых сцен.
 
-**S7. Фейерверки и «работа в районе».** Файлы: `metal/Celebrations.swift`, `metal/DistrictWork.swift`.
-DoD: `schedule, particles, passGain, centralPlots, durationOf, levelOf, at, pick, stream` совпадают с JS; кадры PR,
-merge, release в замороженные моменты сопоставимы с `viz/tests/gl/celebrations-headless.cjs`, уровни 0–3 — с
-`district-work-headless.cjs`; бюджет 1500 частиц соблюдается; поведение вспышки окон при релизе — по решению §6.
+**S7. Фейерверки и «работа в районе».** Файлы: `metal/Celebrations.swift`, `metal/DistrictWork.swift`, `tests/s7-*`.
+Как S5.
+DoD: `schedule, particles, passGain, centralPlots, durationOf, levelOf, at, pick, stream` совпадают с JS (1e-9);
+PR, merge, release в замороженные моменты (приём `window.__t` из `celebrations-headless.cjs`) и уровни 0–3
+`district-work` проходят пороги живых сцен; бюджет 1500 частиц соблюдается; вспышка окон при релизе — по решению §6.
 
 **S8. Сборка целого и приёмка.** Файлы: `metal/Runtime.swift` (шаг симуляции, общий кадр), `metal/LiveView.swift`
-(финальное переключение), `viz/README.md` (раздел saver), `CHANGELOG.md` по правилам репозитория.
-DoD: в хосте 10 мин живого журнала на фикстурном сервере: бюджет §3.12 (пинги + `ps`), нет утечек между запусками
-заставки (3 цикла старт/стоп, память процесса стабильна), запасной режим срабатывает при остановленном сервере и
-возвращается; контактный лист «Chrome live-страница | saver» по §5.4 передан владельцу на просмотр; после принятия
-владельцем — `renderer` по умолчанию `metal`.
+(финальное переключение), `tests/live-ref.cjs`, `viz/README.md` (раздел saver), `CHANGELOG.md` по правилам репозитория.
+DoD: в хосте 10 мин живого журнала на фикстурном сервере: бюджет §3.12 (пинги + `ps`); 3 цикла старт/стоп заставки —
+память процесса стабильна; запасной режим включается при остановленном сервере и возвращается; живые сцены
+фикстуры (§5.2) проходят пороги; контактный лист «Chrome live-страница | дамп saver из хоста» передан владельцу на
+просмотр; после принятия владельцем — `renderer` по умолчанию `metal`.
 
 ### 4.3 Риски
 
@@ -749,10 +805,10 @@ DoD: в хосте 10 мин живого журнала на фикстурно
 
 | # | Риск | Последствие | Что делаем |
 |---|---|---|---|
-| 1 | `CAMetalLayer` в `legacyScreenSaver` на macOS 26 не композитится, тикает редко или рвётся (WKWebView там не работает; известны зависшие экземпляры хоста и рывки Metal при 60 fps на ProMotion) | весь порт бесполезен | S1 первым, с дампом кадра изнутри хоста, пингами частоты и проверкой остановки; при провале — назад к владельцу до любой другой работы |
-| 2 | Порт ~140 КБ плотного JS в ~6–7 тыс. строк Swift расходится в поведении и отстаёт от web, который активно меняют | «не тот город», дорогая поддержка | детерминированный порт модуль в модуль, паритет в Node без браузера (чистые функции + сценарии + хеши потока painter), SHA-256 источника в шапке каждого файла |
+| 1 | `CAMetalLayer` в `legacyScreenSaver` на macOS 26 не композитится, тикает редко или рвётся (WKWebView там не работает; известны зависшие экземпляры хоста и рывки Metal при 60 fps на ProMotion) | весь порт бесполезен | S1 первым: снимок экрана (или фото владельца) со счётчиком кадров, совпадающим с дампом, пинги частоты и ожидания drawable, проверка остановки; при провале — назад к владельцу до любой другой работы |
+| 2 | Порт ~140 КБ плотного JS в ~6–7 тыс. строк Swift расходится в поведении и отстаёт от web, который активно меняют | «не тот город», дорогая поддержка | детерминированный порт модуль в модуль, паритет в Node без браузера (чистые функции + сценарии + потоки painter с допуском, счёт вызовов ГСЧ), SHA-256 источника в шапке каждого файла |
 | 3 | Цветовой конвейер: sRGB, премультипликация, MSAA, точность глубины glow, fast-math, переворот uv | видимая разница в яркости, ореолах, краях | правила §3.5, пиксельный паритет статики и тест-карты painter в S2/S3 с порогами |
-| 4 | Бюджет CPU/GPU/энергии при 3456×2234, двух view и пиках фейерверков | заставка греет и тратит батарею — повтор причины отказа от WKWebView | общая симуляция на процесс, скрытые view не рисуют, 30 fps, bloom 960×540 как в web, телеметрия в пингах, калибровка в S1, подтверждение в S8 |
+| 4 | Бюджет CPU/GPU/энергии при 3456×2234, двух view и пиках фейерверков | заставка греет и тратит батарею — повтор причины отказа от WKWebView | общая симуляция на процесс, скрытые view не рисуют и не берут drawable, 30 fps, bloom 960×540 как в web, painter двумя потоками (единицы вызовов вместо сотен), телеметрия в пингах, калибровка в S1, подтверждение в S8 |
 | 5 | Слепое пятно проверки: `CALayer.render(in:)` не видит Metal, CA-подписи могут отставать на кадр | нечем доказать картинку в хосте | blit-чтение кадра + наложение HUD, `presentsWithTransaction`, `metal-frame` вне хоста |
 
 Остальные: `node` становится зависимостью сборки; `sim.json` может грузиться дольше 300 мс (бинарные секции);
@@ -763,46 +819,58 @@ DoD: в хосте 10 мин живого журнала на фикстурно
 
 ## 5. Метод паритета
 
-Два слоя: данные сравниваются точно и без браузера, пиксели — только для рендерера.
+Два слоя: данные сравниваются без браузера и с малым допуском, пиксели — для рендерера и живых сцен.
 
 ### 5.1 Данные (Node, без браузера)
 
-1. Геометрия: `city.bin` строится настоящим `main.js`, поэтому совпадает по построению; `bake-check.mjs` сверяет
-   размеры и хеши с перехватом буферов тем же стабом.
-2. Чистые функции (S4–S7): `sim-parity.mjs` импортирует JS-модули (`flight.js`, `lighting.js`, `hubs.js`, `growth.js`,
-   экспорт `celebrations.js`, `district-work.js`, `model.js`, `alerts.js`), прогоняет фиксированные входы и сверяет с
-   выводом `sim-dump` (Swift-CLI) с допуском 1e-9.
-3. Сценарии: `runtime.js` + `painter.js` в `vm` с заглушками глобалей `viz.html` и записывающим WebGL2 (как зонд §1.10);
-   одинаковые `/state`, `/city`, строки журнала и шаги времени 1/60 с; сверяются состояние такси/слотов и SHA-256 потока
-   вершин painter на кадрах 30, 60, … Первый расходящийся кадр — в отчёт.
+1. Геометрия: `city.bin` строится настоящим `main.js`, поэтому совпадает по построению; `s2-bake-check.mjs` сверяет
+   размеры и хеши с перехватом буферов той же заглушкой `stub-webgl.mjs`.
+2. Чистые функции (S4–S7, у каждого свой `sN-*-parity.mjs` и Swift-CLI `sN-dump`): JS-модули (`flight.js`,
+   `lighting.js`, `hubs.js`, `growth.js`, экспорт `celebrations.js`, `district-work.js`, `model.js`, `alerts.js`)
+   на фиксированных входах против Swift с допуском 1e-9.
+3. Сценарии: `runtime.js` + `painter.js` в `vm` с заглушками глобалей `viz.html` и `stub-webgl.mjs` (как зонд §1.10);
+   одинаковые записанные `/state`, `/city`, `/history`, строки журнала и шаги 1/60 с. Сверяются число вызовов ГСЧ,
+   состояние такси и слотов, потоки painter каждого прохода (то же число вершин, |Δ| ≤ 1e-4). Хеш не годится: V8 и
+   libm macOS не обязаны совпадать в последнем бите sin/cos/pow/exp. Провал — первое расхождение в числе вызовов ГСЧ
+   или числе вершин; номер шага — в отчёт.
 
 ### 5.2 Эталонные кадры WebGL
 
 - Chrome через Playwright, как существующие `viz/tests/gl/*-headless.cjs` (`--use-angle=metal`), viewport 1728×1117,
   `deviceScaleFactor 2` → холст 3456×2234.
-- Страница `metal/tests/ref.html`: импорт `main.js` с `{auto:false, controls:false}` (как live: без `padMesh`);
-  `api.view(z,x,y)`; `api.render(T)`; сразу в той же задаче `canvas.toDataURL('image/png')` (без
+- Статика: страница `tests/s2-ref.html` импортирует `main.js` с `{auto:false, controls:false}` (как live: без
+  `padMesh`); `api.view(z,x,y)`; `api.render(T)`; сразу в той же задаче `canvas.toDataURL('image/png')` (без
   `preserveDrawingBuffer` чтение в той же задаче корректно). Виды — как в `viz/assets/gl/capture.cjs`: `home`,
   `plaza 3× (680,310)`, `towers 6× (850,205)`; T = 1000 и 5300 мс (другой кадр рекламы и фаза отражений).
-- Тест-карта painter: тот же сценарий вызовов, что в `painter-parity.mjs`, через `api.painter` перед `api.render(T)`.
-- Состояние окон фиксировано (`winState0`), `lift=0`, `traffic=0`, reduce motion выключен.
-- Для живых видов (S5–S8) — приём заморозки времени из `celebrations-headless.cjs` (`window.__t`) на live-странице
-  фикстурного сервера.
+  Состояние окон `winState0`, `lift=0`, `traffic=0`, reduce motion выключен.
+- Тест-карта painter: тот же сценарий вызовов, что в `s3-painter-parity.mjs`, через `api.painter` перед `api.render(T)`.
+- Живые сцены (S5–S8): `tests/live-ref.cjs` по образцу `viz/tests/gl/default-parity.cjs` — подменены `Date`,
+  `performance.now`, `requestAnimationFrame`, `Math.random`; `/state`, `/city`, `/history` отдаются из `tests/fixtures/`,
+  `/events` оборван, строки журнала подаются скриптом; кадры двигаются `window.__step(t)` с шагом 1/60 с. Swift
+  (`metal-frame` + `FrameScenario` среза) получает те же входы и шаги, поэтому сравнение метрикой честное.
+  Для отдельных эффектов — заморозка времени модуля (`window.__t` из `celebrations-headless.cjs`).
 
-### 5.3 Метрика
+### 5.3 Метрика и пороги
 
 `compare.py` (PIL + numpy, оба есть): на паре 3456×2234 sRGB 8 бит —
 PSNR; средняя абсолютная ошибка; p99 абсолютной ошибки; доля пикселей с max(|ΔR|,|ΔG|,|ΔB|) > 16, сырая и с допуском
 сдвига ±1 px (минимум разницы по 9 сдвигам — прощает различия растеризации и MSAA на рёбрах); тепловая карта |Δ|×4.
-Начальные пороги (уточнить в S2 по первым данным и записать, почему): статика PSNR ≥ 38 дБ и ≤ 0,5 % пикселей > 16
-с допуском; тест-карта painter PSNR ≥ 32 дБ и ≤ 1 %.
+
+| Сцена | PSNR | Доля пикселей > 16 (с допуском ±1 px) |
+|---|---|---|
+| статика | ≥ 38 дБ | ≤ 0,5 % |
+| тест-карта painter | ≥ 32 дБ | ≤ 1 % |
+| живые сцены (детерминированная live-страница) | ≥ 32 дБ | ≤ 1 % |
+
+Пороги фиксируются этим документом до начала S2. Если срез их не проходит, он не ослабляет их сам: отчёт с
+тепловыми картами уходит ревьюеру или владельцу, решение и его причина записываются сюда.
 
 ### 5.4 Контактный лист
 
-Строки — виды (home, plaza, towers, painter-карта, затем живые сцены S5–S7); столбцы — WebGL | Metal | тепловая карта;
-подпись — вид, T, PSNR, доли. Для приёмки S8 — отдельный лист «Chrome live-страница на фикстуре | дамп saver из
-хоста» в близкие моменты: метрика здесь неприменима (разное время событий), это материал для взгляда владельца.
-Файлы — в `coordinator/work/shots/metal-*` стадии.
+Строки — виды (home, plaza, towers, painter-карта, живые сцены S5–S7); столбцы — WebGL | Metal | тепловая карта;
+подпись — вид, T, PSNR, доли. Для приёмки S8 дополнительно — лист «Chrome live-страница на живом фикстурном сервере |
+дамп saver из хоста» в близкие моменты: здесь время событий не совпадает, метрики нет, это материал для взгляда
+владельца. Файлы — в `coordinator/work/shots/metal-*` стадии.
 
 ---
 
