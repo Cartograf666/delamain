@@ -261,7 +261,7 @@ final class CityRuntime {
         q += "&verts=\(shown.map { $0.vertices }.max() ?? 0)"
         q += "&views=\(reports.count)&views_visible=\(shown.count)"
         q += "&drawable=\(shown.first?.drawable ?? "0x0")"
-        q += "&occl=\(reports.map { $0.occlusion }.joined(separator: ";"))"
+        q += "&occl=\(reports.map { $0.occlusion }.joined(separator: ","))"
         q += "&drawable_wait_p95=\(f(waits.isEmpty ? 0 : waits[min(waits.count - 1, Int(Double(waits.count) * 0.95))]))"
         q += "&drawable_wait_max=\(f(waits.last ?? 0))"
         q += "&time=\(f(Double(frame.time)))&frames=\(reports.map { $0.frames }.max() ?? 0)"

@@ -13,9 +13,6 @@ enum RendererChoice {
 
 @objc(DelamainLiveView)
 final class DelamainLiveView: ScreenSaverView {
-    /// Tests replace this to observe the forwarding without the old saver's network feed.
-    static var makeLegacy: (NSRect, Bool) -> ScreenSaverView? = { DelamainSaverView(frame: $0, isPreview: $1) }
-
     private let prefs = Prefs()
     private let diagnostics: Bool, ignoreOcclusion: Bool, serverURL: URL
     private let runtime = CityRuntime.shared
@@ -80,7 +77,7 @@ final class DelamainLiveView: ScreenSaverView {
             if diagnostics { ping("renderer=legacy&fallback=\(encoded(reason))") }
         }
         releaseDisplay()
-        guard legacy == nil, let child = DelamainLiveView.makeLegacy(bounds, isPreview) else { return }
+        guard legacy == nil, let child = DelamainSaverView(frame: bounds, isPreview: isPreview) else { return }
         child.autoresizingMask = [.width, .height]
         addSubview(child)
         legacy = child
