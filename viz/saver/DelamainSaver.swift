@@ -180,7 +180,7 @@ struct Prefs {
 }
 
 // ---- the view -------------------------------------------------------------------------------------------------------
-@objc(DelamainSaverView)
+@objc(DelamainLegacySaverView)
 final class DelamainSaverView: ScreenSaverView {
     private let city = CityModel()
     private var sprites: Sprites!
