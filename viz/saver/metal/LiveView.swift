@@ -67,7 +67,7 @@ final class DelamainLiveView: ScreenSaverView {
             runtime.useFeed(Feed(base: serverURL, quietSeconds: nil))
             r.onDumpWritten = { [weak self] path, counter in self?.reportDump(path, counter) }
         }
-        if running { start(r) }
+        if running && !enginePaused { start(r) }
     }
 
     private func useLegacy(because reason: String?) {
@@ -81,7 +81,7 @@ final class DelamainLiveView: ScreenSaverView {
         child.autoresizingMask = [.width, .height]
         addSubview(child)
         legacy = child
-        if running { child.startAnimation() }
+        if running && !enginePaused { child.startAnimation() }
     }
 
     // ---- lifecycle: the same tricks as the old view, section 3.9 ----------------------------------------------------------
@@ -89,8 +89,10 @@ final class DelamainLiveView: ScreenSaverView {
         super.startAnimation()
         guard !running else { return }
         running = true
-        engineSeen = false; engineMisses = 0; enginePaused = false; lastEngineCheck = 0; drawBackoffUntil = 0
+        engineSeen = false; engineMisses = 0; enginePaused = false; lastEngineCheck = 0
+        drawBackoffUntil = 0; slowDraws = 0; drawsSinceStart = 0
         watchEngine()
+        startEngineTimer()
         if diagnostics {
             ping("life=start&preview=\(isPreview ? 1 : 0)&engine=\(engineSeen ? 1 : 0)&w=\(Int(bounds.width))&sw=\(Int(window?.screen?.frame.width ?? 0))")
         }
@@ -107,32 +109,47 @@ final class DelamainLiveView: ScreenSaverView {
     // ---- the engine as the sign of a show ---------------------------------------------------------------------------------
     // On macOS 26 the host reports occlusionState hidden for views that are on screen, and willstop did not stop the views
     // after the show ended (S1 host run 2026-11-27). A full-screen Metal show lasts as long as ScreenSaverEngine runs: once
-    // this show has seen it, two misses a second apart pause the view (no frames, no display assertion), and the engine's
-    // return resumes it, so a false miss heals itself. A show that never sees the engine keeps the old behaviour; the start
-    // ping says engine=0. The legacy child is left as it was.
-    // ponytail: a host restart after the show that never sees the engine still draws; handle it if the life= pings show one
+    // this process has seen it, two misses a second apart pause the view (no frames, no display assertion) and the engine's
+    // return resumes it, so a false miss heals itself; a pause longer than 10 s halts the view, so views of a finished show do
+    // not come back with the next one. A process that never sees the engine keeps the old behaviour (start ping engine=0).
+    // The view's own 1 s timer drives the check: the host timer and the display link are not relied on. Legacy child as it was.
     private static let engineID = "com.apple.ScreenSaver.Engine"
+    private static var engineEverSeen = false
+    private static let pauseHaltMs = 10_000.0
     private var engineSeen = false, engineMisses = 0, enginePaused = false
-    private var lastEngineCheck = 0.0
+    private var lastEngineCheck = 0.0, pausedAt = 0.0
+    private var engineTimer: Timer?
+
+    private func startEngineTimer() {
+        guard !isPreview, legacy == nil, engineTimer == nil else { return }
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.watchEngine() }
+        RunLoop.main.add(t, forMode: .common)
+        engineTimer = t
+    }
 
     private func watchEngine() {
         guard running, !isPreview, legacy == nil else { return }
         let now = nowMs()
-        guard now - lastEngineCheck >= 1000 else { return }
+        guard now - lastEngineCheck >= 900 else { return }
         lastEngineCheck = now
         let alive = !NSRunningApplication.runningApplications(withBundleIdentifier: Self.engineID).isEmpty
         if alive {
-            engineSeen = true; engineMisses = 0
+            engineSeen = true; Self.engineEverSeen = true; engineMisses = 0
             if enginePaused { resumeForEngine() }
             return
         }
-        guard engineSeen else { return }
+        guard engineSeen || Self.engineEverSeen else { return }
+        if enginePaused {
+            if now - pausedAt > Self.pauseHaltMs { if diagnostics { ping("life=engine-halt") }; halt() }
+            return
+        }
         engineMisses += 1
-        if engineMisses >= 2 && !enginePaused { pauseForEngine() }
+        if engineMisses >= 2 { pauseForEngine() }
     }
 
     private func pauseForEngine() {
         enginePaused = true
+        pausedAt = nowMs()
         if diagnostics { ping("life=engine-gone") }
         releaseDisplay()
         if let r = renderer { stopDriving(r) }
@@ -140,6 +157,7 @@ final class DelamainLiveView: ScreenSaverView {
 
     private func resumeForEngine() {
         enginePaused = false
+        drawBackoffUntil = 0; slowDraws = 0; drawsSinceStart = 0
         if diagnostics { ping("life=engine-back") }
         holdDisplay()
         if let r = renderer { start(r) }
@@ -164,6 +182,7 @@ final class DelamainLiveView: ScreenSaverView {
         guard running else { return }
         running = false
         enginePaused = false
+        engineTimer?.invalidate(); engineTimer = nil
         legacy?.stopAnimation()
         observers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
         observers.removeAll()
@@ -223,8 +242,8 @@ final class DelamainLiveView: ScreenSaverView {
     /// nextDrawable on a view the host has hidden can block the main thread for a second (section 3.1). The full-screen host
     /// reports visible views as hidden, so there the engine decides (watchEngine) and a slow drawable backs the view off;
     /// the preview window reports occlusion truthfully.
-    private var drawBackoffUntil = 0.0
-    private static let slowDrawableMs = 100.0, backoffMs = 2000.0
+    private var drawBackoffUntil = 0.0, slowDraws = 0, drawsSinceStart = 0
+    private static let slowDrawableMs = 250.0, backoffMs = 2000.0, warmupDraws = 3
 
     private var drawsFrames: Bool {
         guard running, !enginePaused, let w = window, bounds.width > 0, bounds.height > 0 else { return false }
@@ -241,7 +260,12 @@ final class DelamainLiveView: ScreenSaverView {
         runtime.tickFeed()
         guard visible else { return }
         r.draw(frame, wall: Date().timeIntervalSince1970)
-        if !isPreview && r.lastWaitMs > Self.slowDrawableMs {
+        drawsSinceStart += 1
+        // two slow drawables in a row, past the first frames after a start: the screen is not taking frames
+        guard !isPreview, drawsSinceStart > Self.warmupDraws else { return }
+        slowDraws = r.lastWaitMs > Self.slowDrawableMs ? slowDraws + 1 : 0
+        if slowDraws >= 2 {
+            slowDraws = 0
             drawBackoffUntil = nowMs() + Self.backoffMs
             if diagnostics { ping("life=backoff&wait_ms=\(Int(min(r.lastWaitMs, 99999)))") }
         }

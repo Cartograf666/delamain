@@ -199,6 +199,7 @@ final class CityRenderer {
     // ---- one frame -----------------------------------------------------------------------------------------------------
     /// Draws one frame. The caller has checked that the view is visible: nextDrawable may otherwise wait a second on the main thread.
     func draw(_ frame: SimFrame, wall: Double) {
+        lastWaitMs = 0   // a frame dropped before nextDrawable measured nothing
         guard inflight.wait(timeout: .now()) == .success else { dropped += 1; return }
         drawablesRequested += 1
         let waitStart = CACurrentMediaTime()
