@@ -126,6 +126,10 @@ final class CityRuntime {
     var painterPass: PainterPass?
     var makeHUD: (() -> HUDProvider)?
 
+    /// S2 opt-in (`scene` = `static`): load the baked city and draw it instead of the S1 test card. Set before `prepare`.
+    var wantsStaticCity = false
+    private(set) var staticScene: StaticScene?
+
     private enum Load { case idle, loading, ready, failed(String) }
     private var load = Load.idle
     private var waiters: [(String?) -> Void] = []
@@ -150,6 +154,7 @@ final class CityRuntime {
         waiters.append(done)
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             var assets: (MTLDevice, MTLCommandQueue, ProbeAssets)?
+            var city: StaticScene?
             var why: String?
             do {
                 guard let dev = makeDevice() else { throw ProbeError("no Metal device") }
@@ -157,18 +162,30 @@ final class CityRuntime {
                 let shaders = ShaderCompiler(device: dev, resources: resources, sabotage: sabotage)
                 let p = try ProbeAssets(shaders: shaders)
                 try painterPass?.prepare(shaders: shaders)
+                if wantsStaticCity { city = try StaticScene(shaders: shaders, resources: resources) }   // no city.bin, a shader error: legacy
                 assets = (dev, q, p)
             } catch {
                 why = "\(error)"
             }
             DispatchQueue.main.async { [self] in
-                if let assets { device = assets.0; queue = assets.1; probe = assets.2; load = .ready }
+                if let assets {
+                    device = assets.0; queue = assets.1; probe = assets.2; load = .ready
+                    if let city { useStaticCity(city) }
+                }
                 else { load = .failed(why ?? "unknown") }
                 let pending = waiters
                 waiters.removeAll()
                 pending.forEach { $0(why) }
             }
         }
+    }
+
+    /// The static frame of S2: the baked window state, no traffic, no lift, no painter streams (not the probe's calibration load).
+    private func useStaticCity(_ city: StaticScene) {
+        staticScene = city
+        let f = SimFrame()
+        f.windowState = city.city.baseWindowState
+        frame = f
     }
 
     // ---- the clock: section 3.1. It restarts when a show starts, so the shader's float `time` stays small ------------------
@@ -267,6 +284,7 @@ final class CityRuntime {
         q += "&time=\(f(Double(frame.time)))&frames=\(reports.map { $0.frames }.max() ?? 0)"
         q += "&dropped=\(reports.map { $0.dropped }.reduce(0, +))&gpu_errors=\(reports.map { $0.gpuErrors }.reduce(0, +))"
         q += "&perview=\(per)"
+        q += "&scene=\(staticScene == nil ? "card" : "static")"
         return q
     }
 }

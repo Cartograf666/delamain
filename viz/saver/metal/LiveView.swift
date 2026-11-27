@@ -51,6 +51,7 @@ final class DelamainLiveView: ScreenSaverView {
     // ---- choosing the renderer ----------------------------------------------------------------------------------------
     private func beginMetal() {
         guard let resources = Bundle(for: DelamainLiveView.self).resourceURL else { useLegacy(because: "no bundle resources"); return }
+        runtime.wantsStaticCity = prefs.string("scene") == "static"   // S2 opt-in; the S1 test card stays the default
         runtime.prepare(resources: resources, sabotage: prefs.bool("testBreakShader") ?? false) { [weak self] failure in
             guard let self else { return }
             if let failure { self.useLegacy(because: failure) } else { self.attachRenderer() }
