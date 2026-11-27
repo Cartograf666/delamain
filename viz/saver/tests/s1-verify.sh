@@ -39,11 +39,15 @@ lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && die "port $port is taken:
 
 echo "This will replace $installed,"
 echo "restart the screen saver host, and show the screen saver for about 2 minutes."
-echo "You need to move the mouse once when you hear the sound, and look at the System Settings preview at the end."
+echo "You need to move the mouse once when you hear the sound and see the notification, and look at the System Settings"
+echo "preview at the end."
 printf 'Press Enter to start, Ctrl-C to cancel: '
 read -r _
 
-run=${S1_RUN_DIR:-/tmp/delamain-s1-$(date +%Y%m%d-%H%M%S)}
+# evidence outside /tmp, so a reboot does not take it: the stage's runs directory, else viz/build/runs
+runs=${SAVER_RUNS:-$HOME/agent-hub/city-saver-metal/coordinator/work/runs}
+[ -d "$(dirname "$runs")" ] || runs=$viz/build/runs
+run=${S1_RUN_DIR:-$runs/s1-$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$run/backup" "$run/screens" "$run/dumps" "$run/hub" || die "cannot create $run"
 touch "$run/started"
 echo "evidence: $run"
@@ -69,6 +73,13 @@ start_saver() { open -a ScreenSaverEngine; }
 mark() { wc -l < "$run/server.log" | tr -d ' '; }
 since() { tail -n +$(( $1 + 1 )) "$run/server.log"; }
 stamp() { date '+%Y/%m/%d %H:%M:%S'; }
+# A request the owner must see, not only hear: a terminal banner, a notification and a dialog that closes itself.
+ask_owner() { # message
+  printf '\n\033[1;7m %s \033[0m\n\n' "$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
+  afplay /System/Library/Sounds/Glass.aiff &
+  osascript -e "display notification \"$1\" with title \"Delamain saver check\"" >/dev/null 2>&1
+  osascript -e "display dialog \"$1\" with title \"Delamain saver check\" buttons {\"OK\"} default button 1 giving up after 120" >/dev/null 2>&1 &
+}
 
 wait_ping() { # mark pattern seconds
   local end=$(( $(date +%s) + $3 ))
@@ -144,8 +155,7 @@ since "$m" | sed -n 's/.*frame=written&path=\([^& ]*\)&counter=\([0-9]*\).*/\1 \
 }
 
 # ---- leaving the screen saver: the engine's willstop must quiet the views ----------------------------------------------------
-echo ">>> Move the mouse now to dismiss the screen saver; if the Mac asks, unlock it with Touch ID right away."
-afplay /System/Library/Sounds/Glass.aiff &
+ask_owner "Move the mouse now to dismiss the screen saver; if the Mac asks, unlock it with Touch ID right away."
 exit_seen=0
 for _ in $(seq 1 180); do
   if [ -z "$(engine_pids)" ]; then exit_seen=1; break; fi
