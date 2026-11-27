@@ -232,7 +232,7 @@ final class CityRenderer {
         var dumpPath = pendingDump
         pendingDump = nil
         if dumping, dumpClock.due(wall: wall, frame: counter), dumpPath == nil {
-            dumpPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("delamain-metal-v\(instance)-\(dumpSerial % 8).png")
+            dumpPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("delamain-metal-p\(getpid())-v\(instance)-\(dumpSerial % 8).png")   // pid: tests of other worktrees share the temp dir
             dumpSerial += 1
         }
         let shown = dumping ? dumpClock.shown(wall: wall, frame: counter) : counter
