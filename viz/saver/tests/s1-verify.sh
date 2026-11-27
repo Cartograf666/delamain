@@ -151,6 +151,8 @@ for _ in $(seq 1 180); do
   if [ -z "$(engine_pids)" ]; then exit_seen=1; break; fi
   sleep 0.5
 done
+# the view checks the engine once a second: count from two seconds after the engine is gone
+[ "$exit_seen" -eq 1 ] && sleep 2
 exit_at=$(stamp)
 if [ "$exit_seen" -eq 1 ]; then
   echo "== after the exit: watching for 20 s"
@@ -159,16 +161,19 @@ else
   echo "the screen saver did not exit within 90 s"
 fi
 since "$m" | awk -v t="$exit_at" '($1 " " $2) > t' > "$run/server-after-exit.log"
+since "$m" > "$run/server-through-exit.log"   # the lifecycle pings around the exit, for item 5's evidence
 
 # ---- the broken shader must fall back to the old saver --------------------------------------------------------------------
 echo "== testBreakShader: 12 s"
+# the window opens before the key is set and closes after the hosts stop: the 2026-11-27 run reported the fallback just
+# outside a 12 s window, during the restart before it and the stop after it
+m=$(mark)
 set_key testBreakShader -bool true
 stop_hosts
-m=$(mark)
 start_saver
 sleep 12
-since "$m" > "$run/server-broken.log"
 stop_hosts
+since "$m" > "$run/server-broken.log"
 del_key testBreakShader
 
 # ---- renderer=legacy ---------------------------------------------------------------------------------------------------------
@@ -187,9 +192,12 @@ m=$(mark)
 echo
 echo ">>> Open System Settings > Screen Saver and click Delamain Live."
 echo ">>> Watch the thumbnail for about 10 seconds: it should show the moving test card."
-printf '>>> Then quit System Settings and type y if the card moved, n if it did not, and press Enter: '
-read -r preview
-preview=${preview:-unanswered}
+preview=unanswered
+while :; do
+  printf '>>> Then quit System Settings (Cmd-Q) and type y if the card moved, n if it did not, and press Enter: '
+  read -r answer || break
+  case "$answer" in y|Y) preview=y; break;; n|N) preview=n; break;; esac
+done
 since "$m" > "$run/server-preview.log"
 crashes=$(find "$HOME/Library/Logs/DiagnosticReports" -newer "$run/started" \( -iname '*legacyScreenSaver*' -o -iname '*ScreenSaverEngine*' \) 2>/dev/null | wc -l | tr -d ' ')
 

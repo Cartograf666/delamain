@@ -120,7 +120,8 @@ sys.exit(0 if shown == '%08d' % counter else 1)
 PY
 
 # the window is off every screen, so without ignoreOcclusion the view is hidden: it must not ask for drawables
-if scenario hidden 7 0 -renderer metal -diagnostics "$yes"; then pass "hidden view: runs"; else fail "hidden view: runs (exit $?)"; tail -5 "$out/hidden.err"; fi
+# -ignoreOcclusion is set explicitly: the argument domain wins over a value left in the owner's dev.delamain.saver suite
+if scenario hidden 7 0 -renderer metal -diagnostics "$yes" -ignoreOcclusion '<false/>'; then pass "hidden view: runs"; else fail "hidden view: runs (exit $?)"; tail -5 "$out/hidden.err"; fi
 is "hidden view: the window really reports hidden" "$(kv hidden occlusion_visible)" false
 h=$(grep 'saver=metal&renderer=metal&fps' "$out/hidden.server" | tail -1)
 case "$h" in *"views_visible=0"*"frames=0"*) pass "hidden view: no frames drawn";; *) fail "hidden view: no frames drawn: $h";; esac

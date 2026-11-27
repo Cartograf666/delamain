@@ -89,13 +89,41 @@ final class DelamainLiveView: ScreenSaverView {
         super.startAnimation()
         guard !running else { return }
         running = true
+        engineSeen = false
+        lastEngineCheck = 0
+        watchEngine()
+        if diagnostics { ping("life=start&preview=\(isPreview ? 1 : 0)&engine=\(engineSeen ? 1 : 0)") }
+        guard running else { return }   // a host restart after the show: watchEngine already halted it
         if let legacy { legacy.startAnimation(); return }
         holdDisplay()
         // legacyScreenSaver may never call stopAnimation on macOS 14+, and old instances keep running: stop on the engine's word
         observers.append(DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.screensaver.willstop"), object: nil, queue: .main) { [weak self] _ in
+            if self?.diagnostics == true { self?.ping("life=willstop") }
             self?.halt()
         })
         if let r = renderer { start(r) }
+    }
+
+    // ---- the engine as the sign of a show ---------------------------------------------------------------------------------
+    // On macOS 26 the host reports occlusionState hidden for views that are on screen, and willstop did not stop the views
+    // after the show ended (S1 host run 2026-11-27). A full-screen show lasts as long as ScreenSaverEngine runs: once seen,
+    // its exit halts the view. Once this process has seen the engine, a start without it is a host restart after the show and
+    // halts at once. If the sandbox never shows the engine, nothing changes and the start ping says engine=0.
+    private static let engineID = "com.apple.ScreenSaver.Engine"
+    private static var engineEverSeen = false
+    private var engineSeen = false
+    private var lastEngineCheck = 0.0
+
+    private func watchEngine() {
+        guard running, !isPreview else { return }
+        let now = nowMs()
+        guard now - lastEngineCheck >= 1000 else { return }
+        lastEngineCheck = now
+        let alive = !NSRunningApplication.runningApplications(withBundleIdentifier: Self.engineID).isEmpty
+        if alive { engineSeen = true; Self.engineEverSeen = true; return }
+        guard engineSeen || Self.engineEverSeen else { return }
+        if diagnostics { ping("life=engine-gone") }
+        halt()
     }
 
     private func start(_ r: CityRenderer) {
@@ -108,6 +136,7 @@ final class DelamainLiveView: ScreenSaverView {
     }
 
     override func stopAnimation() {
+        if diagnostics && running { ping("life=stop") }
         halt()
         super.stopAnimation()
     }
@@ -161,6 +190,7 @@ final class DelamainLiveView: ScreenSaverView {
     }
 
     override func animateOneFrame() {
+        watchEngine()   // also covers the legacy child, which has no step()
         // the display link drives frames when it runs; the host's timer is the fallback
         if nowMs() - lastLinkTick > 250 { step() }
     }
@@ -170,13 +200,15 @@ final class DelamainLiveView: ScreenSaverView {
         return w.occlusionState.contains(.visible) ? "vis" : "hid"
     }
 
-    /// nextDrawable on a view the host has hidden can block the main thread for a second (section 3.1).
+    /// nextDrawable on a view the host has hidden can block the main thread for a second (section 3.1). The full-screen host
+    /// reports visible views as hidden, so there the engine decides (watchEngine); the preview window reports it truthfully.
     private var drawsFrames: Bool {
         guard running, let w = window, bounds.width > 0, bounds.height > 0 else { return false }
-        return ignoreOcclusion || w.occlusionState.contains(.visible)
+        return ignoreOcclusion || !isPreview || w.occlusionState.contains(.visible)
     }
 
     private func step() {
+        watchEngine()
         guard running, let r = renderer else { return }
         let visible = drawsFrames
         r.note(visible: visible, occlusion: occlusionText)

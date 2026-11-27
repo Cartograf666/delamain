@@ -175,7 +175,8 @@ else:
 if env.get('exit_seen') != '1':
     row('5 silent after the exit', 'not-run', 'the screen saver did not exit in time')
 else:
-    after = [q for q in pings('server-after-exit.log') if q.get('saver') == 'metal']
+    # lifecycle pings (life=stop, willstop, engine-gone) say how the view stopped; only frames and telemetry count as noise
+    after = [q for q in pings('server-after-exit.log') if q.get('saver') == 'metal' and 'life' not in q]
     ps_exit_path = os.path.join(run, 'ps-exit.txt')
     cpu = []
     if os.path.exists(ps_exit_path):
@@ -185,7 +186,9 @@ else:
                 cpu.append(float(parts[2].replace(',', '.')))
     worst = max(cpu) if cpu else 0.0
     verdict = 'pass' if not after and worst < 3 else 'fail'
-    row('5 silent after the exit', verdict, f'{len(after)} pings after the exit; host CPU at most {worst:.1f} % ({len(cpu)} samples)')
+    life = sorted({q['life'] for q in pings('server-through-exit.log') if 'life' in q} - {'start'})
+    row('5 silent after the exit', verdict, f'{len(after)} pings after the exit; host CPU at most {worst:.1f} % ({len(cpu)} samples); '
+        f'stopped by: {", ".join(life) or "nothing reported"}')
 
 # 6: the clock
 first = next((q for q in reports if number(q, 'time') is not None), None)
