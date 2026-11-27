@@ -153,6 +153,9 @@ final class CityRenderer {
         ring = nil; glow = nil; temp = nil; wide = nil; glowDepth = nil; msaa = nil; depth = nil
     }
 
+    /// The last nextDrawable wait in ms, infinity when none came: the view backs off from a screen that does not take frames.
+    private(set) var lastWaitMs = 0.0
+
     func note(visible: Bool, occlusion: String) { self.visible = visible; self.occlusion = occlusion }
 
     func requestDump(path: String) { pendingDump = path }
@@ -201,10 +204,12 @@ final class CityRenderer {
         let waitStart = CACurrentMediaTime()
         guard let drawable = layer.nextDrawable() else {
             waits.append((CACurrentMediaTime() - waitStart) * 1000)
+            lastWaitMs = .infinity
             inflight.signal(); dropped += 1
             return
         }
-        waits.append((CACurrentMediaTime() - waitStart) * 1000)
+        lastWaitMs = (CACurrentMediaTime() - waitStart) * 1000
+        waits.append(lastWaitMs)
         if waits.count > 512 { waits.removeFirst(256) }
 
         let w = drawable.texture.width, h = drawable.texture.height

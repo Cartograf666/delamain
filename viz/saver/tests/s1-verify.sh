@@ -151,8 +151,8 @@ for _ in $(seq 1 180); do
   if [ -z "$(engine_pids)" ]; then exit_seen=1; break; fi
   sleep 0.5
 done
-# the view checks the engine once a second: count from two seconds after the engine is gone
-[ "$exit_seen" -eq 1 ] && sleep 2
+# the view pauses after two engine checks a second apart miss it: count from four seconds after the engine is gone
+[ "$exit_seen" -eq 1 ] && sleep 4
 exit_at=$(stamp)
 if [ "$exit_seen" -eq 1 ]; then
   echo "== after the exit: watching for 20 s"
