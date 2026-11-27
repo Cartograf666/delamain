@@ -2,10 +2,10 @@
 # Build hub-viz (the server, viz.html embedded) and DelamainLive.saver (native, no WebKit) into ./build.
 set -eu
 cd "$(dirname "$0")"
+command -v node >/dev/null 2>&1 || { echo "build.sh: node (18 or newer) is needed to bake the saver's city: saver/metal/bake.mjs runs assets/gl/main.js" >&2; exit 1; }
 saver=build/DelamainLive.saver
 rm -rf "$saver"
 mkdir -p "$saver/Contents/MacOS" "$saver/Contents/Resources"
-command -v node >/dev/null 2>&1 || { echo "build.sh: node (18 or newer) is needed to bake the saver's city: saver/metal/bake.mjs runs assets/gl/main.js" >&2; exit 1; }
 go build -o build/hub-viz .
 cp saver/Info.plist "$saver/Contents/Info.plist"
 cp assets/*.png assets/*.jpg "$saver/Contents/Resources/"
