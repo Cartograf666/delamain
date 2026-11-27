@@ -202,7 +202,7 @@ else:
 legacy = pings('server-legacy.log')
 broken = pings('server-broken.log')
 native = [q for q in legacy if q.get('saver') == 'native']
-wrong = [q for q in legacy if q.get('saver') == 'metal']
+wrong = [q for q in legacy if q.get('saver') == 'metal' and 'life' not in q]   # the start ping is not a Metal frame
 fell = [q for q in broken if q.get('renderer') == 'legacy' and 'fallback' in q]
 broken_native = [q for q in broken if q.get('saver') == 'native']
 legacy_ok = bool(native) and not wrong

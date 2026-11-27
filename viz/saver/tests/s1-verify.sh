@@ -144,7 +144,7 @@ since "$m" | sed -n 's/.*frame=written&path=\([^& ]*\)&counter=\([0-9]*\).*/\1 \
 }
 
 # ---- leaving the screen saver: the engine's willstop must quiet the views ----------------------------------------------------
-echo ">>> Move the mouse now to dismiss the screen saver."
+echo ">>> Move the mouse now to dismiss the screen saver; if the Mac asks, unlock it with Touch ID right away."
 afplay /System/Library/Sounds/Glass.aiff &
 exit_seen=0
 for _ in $(seq 1 180); do
@@ -187,7 +187,9 @@ since "$m" > "$run/server-legacy.log"
 stop_hosts
 
 # ---- the preview --------------------------------------------------------------------------------------------------------------
+# a host left from the legacy phase keeps showing the old saver in the thumbnail (2026-11-27 run 2): restart it under metal
 set_key renderer -string metal
+stop_hosts
 m=$(mark)
 echo
 echo ">>> Open System Settings > Screen Saver and click Delamain Live."
