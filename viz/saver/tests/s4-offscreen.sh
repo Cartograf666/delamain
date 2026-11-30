@@ -1,6 +1,6 @@
 #!/bin/sh
 # S4 checks without a host or a server: the build, the parity of LiveState / windows / camera with the page's own code
-# (s4-state-parity.mjs, plus each perturbation failing), and the HUD over the S1 test card through the S1 dump path.
+# (s4-state-parity.mjs, plus each perturbation and each mutation of the port failing), and the HUD over the S1 test card through the S1 dump path.
 # Usage: viz/saver/tests/s4-offscreen.sh [dump dir]. The HUD dumps go to the dump dir (default: a temp directory).
 set -u
 cd "$(dirname "$0")/../.." || exit 2
@@ -25,6 +25,24 @@ for p in state heat windows camera alerts project; do
   if node saver/tests/s4-state-parity.mjs --bin "$tmp/s4-dump" --perturb "$p" > "$tmp/perturb-$p.log" 2>&1; then
     fail "perturb=$p is caught"; else pass "perturb=$p is caught: $(grep -m1 '^FAIL' "$tmp/perturb-$p.log" | cut -c1-140)"; fi
 done
+
+echo "== mutations of the port: a copy of saver/ with one line changed must fail the parity"
+# name | file under saver/ | perl substitution
+mutate() {
+  rm -rf "$tmp/m"; mkdir -p "$tmp/m"; cp -R saver "$tmp/m/saver"
+  perl -0pi -e "$3" "$tmp/m/saver/$2"
+  if cmp -s "saver/$2" "$tmp/m/saver/$2"; then fail "mutation=$1 applies to saver/$2"; return; fi
+  # shellcheck disable=SC2086
+  (cd "$tmp/m" && swiftc $flags $frameworks saver/*.swift saver/metal/*.swift saver/tests/s4-dump.swift -o s4-dump) > "$tmp/m.log" 2>&1 \
+    || { fail "mutation=$1 compiles"; tail -5 "$tmp/m.log"; return; }
+  if node saver/tests/s4-state-parity.mjs --bin "$tmp/m/s4-dump" > "$tmp/mutation-$1.log" 2>&1; then
+    fail "mutation=$1 is caught"; else pass "mutation=$1 is caught: $(grep -m1 '^FAIL' "$tmp/mutation-$1.log" | cut -c1-140)"; fi
+}
+mutate clamp metal/Camera.swift 's/func clamp\(sync: Bool\) \{/func clamp(sync: Bool) { return;/'
+mutate restore-none metal/LiveState.swift 's/ && !model\.isSystem\(e\) \{ book\.track/ \&\& false { book.track/'
+mutate restore-system metal/LiveState.swift 's/ && !model\.isSystem\(e\) \{ book\.track/ { book.track/'
+mutate tower-rate metal/Windows.swift 's/min\(1, 0\.3 \+ heat/min(1, 0.31 + heat/'
+mutate tower-gain metal/Windows.swift 's/\* 1\.4\)/* 1.5)/'
 
 echo "== HUD over the S1 card"
 # shellcheck disable=SC2086

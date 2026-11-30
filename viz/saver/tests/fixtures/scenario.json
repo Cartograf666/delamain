@@ -19,13 +19,13 @@
     ]
   },
   "historyPatch": {
-    "about": "Lines added to history.json's lines on both sides before initialize; at = wallStart - agoSeconds (or the literal at). Alerts restored from /history: an open QUESTION and a failed EXIT stay, a BLOCKED answered later goes, a watchdog line (a system tag) is never an alert, a line with an unparseable at is dropped.",
+    "about": "Lines added to history.json's lines on both sides before initialize; at = wallStart - agoSeconds (or the literal at). Alerts restored from /history: an open QUESTION and a failed EXIT stay, a BLOCKED answered later goes, a watchdog line (a system tag) is never an alert, a line with an unparseable at is dropped. The lines sit after the recorded ones (16:12:00): a later line of the same role clears an alert.",
     "lines": [
-      {"agoSeconds": 5400, "line": {"stage": "fixture-4", "repo": "raft-ceo-workspace", "tag": "sport", "text": "QUESTION is the staging key still valid?", "from": ["fixture-4", "sport"], "engine": "claude", "to": [["fixture-4", "hub"]]}},
-      {"agoSeconds": 4000, "line": {"stage": "fixture-1", "repo": "claude-agent-hub", "tag": "plain", "text": "BLOCKED waiting for CI", "from": ["fixture-1", "plain"], "engine": "codex", "to": [["fixture-1", "hub"]]}},
-      {"agoSeconds": 3000, "line": {"stage": "fixture-1", "repo": "claude-agent-hub", "tag": "hub-1", "text": "@plain CI is green, go on", "from": ["fixture-1", "hub"], "engine": "claude", "to": [["fixture-1", "plain"]]}},
-      {"agoSeconds": 2500, "line": {"stage": "fixture-3", "repo": "dolya", "tag": "watchdog", "text": "EXIT killed: hub quiet 40 min", "from": ["fixture-3", "watchdog"], "engine": "pace"}},
-      {"agoSeconds": 2000, "line": {"stage": "fixture-6", "repo": "project-estimator", "tag": "limo", "text": "EXIT code 2: tests failed", "from": ["fixture-6", "limo"], "engine": "codex"}},
+      {"agoSeconds": 25, "line": {"stage": "fixture-4", "repo": "raft-ceo-workspace", "tag": "sport", "text": "QUESTION is the staging key still valid?", "from": ["fixture-4", "sport"], "engine": "claude", "to": [["fixture-4", "hub"]]}},
+      {"agoSeconds": 20, "line": {"stage": "fixture-1", "repo": "claude-agent-hub", "tag": "plain", "text": "BLOCKED waiting for CI", "from": ["fixture-1", "plain"], "engine": "codex", "to": [["fixture-1", "hub"]]}},
+      {"agoSeconds": 15, "line": {"stage": "fixture-1", "repo": "claude-agent-hub", "tag": "hub-1", "text": "@plain CI is green, go on", "from": ["fixture-1", "hub"], "engine": "claude", "to": [["fixture-1", "plain"]]}},
+      {"agoSeconds": 12, "line": {"stage": "fixture-3", "repo": "dolya", "tag": "watchdog", "text": "EXIT killed: hub quiet 40 min", "from": ["fixture-3", "watchdog"], "engine": "pace"}},
+      {"agoSeconds": 8, "line": {"stage": "fixture-6", "repo": "project-estimator", "tag": "limo", "text": "EXIT code 2: tests failed", "from": ["fixture-6", "limo"], "engine": "codex"}},
       {"at": "yesterday at noon", "line": {"stage": "fixture-5", "repo": "personal-fin-assistant", "tag": "bike", "text": "QUESTION a line nobody can date", "from": ["fixture-5", "bike"], "engine": "claude"}}
     ]
   },
@@ -51,13 +51,13 @@
     {"frame": 430, "cascade": [7, 900.0, 300.0, 120, 46]},
     {"frame": 470, "line": {"stage": "fixture-6", "repo": "project-estimator", "tag": "limo", "text": "@hub BLOCKED: need the owner's call", "at": "", "from": ["fixture-6", "limo"], "engine": "codex", "to": [["fixture-6", "hub"]]}},
     {"frame": 520, "line": {"stage": "fixture-1", "repo": "claude-agent-hub", "tag": "sport", "text": "EXIT killed by the watchdog", "at": "", "from": ["fixture-1", "sport"], "engine": "claude"}},
-    {"frame": 545, "line": {"stage": "fixture-corner", "repo": "corner", "tag": "hub-1", "text": "@owner a hub in the map's corner", "at": "", "from": ["fixture-corner", "hub"], "engine": "claude", "to": [["fixture-corner", "owner"]]}},
     {"frame": 600, "state": "patch-2"},
-    {"frame": 610, "camera": {"z": 9, "dx": -3, "dy": -2}, "about": "a hand zoom past ZMAX near the corner: clampCamera(true) sets z to 6, moves x/y, syncs the target"},
     {"frame": 640, "line": {"stage": "fixture-6", "repo": "project-estimator", "tag": "hub-1", "text": "@limo approved, go ahead", "at": "", "from": ["fixture-6", "hub"], "engine": "claude", "to": [["fixture-6", "limo"]]}},
     {"frame": 700, "cascade": [1, 300.0, 420.0, 60, 14]},
     {"frame": 760, "line": {"stage": "fixture-3", "repo": "dolya", "tag": "plain", "text": "review done", "at": "", "from": ["fixture-3", "plain"], "engine": "codex", "to": [["fixture-3", "hub"]]}},
-    {"frame": 900, "camera": {"z": 0.4, "dx": 40, "dy": 0}, "about": "a hand zoom out below 1 and a pan off the map: z back to 1, x/y back inside"}
+    {"frame": 770, "line": {"stage": "fixture-corner", "repo": "corner", "tag": "hub-1", "text": "@owner a hub in the map's corner", "at": "", "from": ["fixture-corner", "hub"], "engine": "claude", "to": [["fixture-corner", "owner"]]}},
+    {"frame": 905, "camera": {"z": 9, "dx": -3, "dy": -2}, "about": "a hand zoom past ZMAX near the corner: clampCamera(true) sets z to 6, moves x/y, syncs the target"},
+    {"frame": 935, "camera": {"z": 0.4, "dx": 40, "dy": 0}, "about": "a hand zoom out below 1 and a pan off the map: z back to 1, x/y back inside"}
   ],
   "patches": {
     "patch-1": {

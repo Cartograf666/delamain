@@ -105,6 +105,11 @@ struct S4Dump {
                 else if let s = e["state"] { live.applyState(try decode(s) as State) }
                 else if let c = e["cascade"] as? [NSNumber] {
                     live.cascade(district: c[0].intValue, now: clock.perf, x: c[1].doubleValue, y: c[2].doubleValue, radius: c[3].doubleValue, count: c[4].intValue)
+                } else if let c = e["camera"] as? [String: Any] {   // a hand gesture, as viz.html zoom/panBy: move, then clampCam()
+                    if let z = c["z"] as? NSNumber { live.camera.z = z.doubleValue }
+                    live.camera.x += (c["dx"] as? NSNumber)?.doubleValue ?? 0
+                    live.camera.y += (c["dy"] as? NSNumber)?.doubleValue ?? 0
+                    live.clampCamera(sync: true)
                 }
             }
             live.step(now: clock.perf, dt: dt)
