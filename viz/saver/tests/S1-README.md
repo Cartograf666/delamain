@@ -29,10 +29,11 @@ The new bundle stays installed afterwards. With `renderer` unset it is the old s
    Press Enter to start. macOS may ask whether Terminal can access data from other apps: allow it, because the frame dumps
    are in the screen saver's container.
 4. Leave the mouse and keyboard alone. The card shows for a little over a minute.
-5. When you hear the sound, **move the mouse** once. The run then needs no input for about 50 seconds.
+5. When you hear a chime and a voice saying "Move the mouse now" (twice), **move the mouse** once. The banner in the
+   terminal, the notification and the dialog say the same but may stay hidden under the screen saver. The run then needs no input for about 50 seconds.
 6. When it asks, open System Settings > Screen Saver and click Delamain Live. Watch the thumbnail for 10 seconds, quit
    System Settings, then answer `y` if the card moved or `n` if it did not.
-7. Send the table the script prints and the run directory path (`/tmp/delamain-s1-…`) to the hub.
+7. Send the table the script prints and the run directory path (`~/agent-hub/city-saver-metal/coordinator/work/runs/s1-…`, or `viz/build/runs/` without the hub) to the hub.
 
 ## What you should see
 

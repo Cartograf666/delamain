@@ -42,7 +42,7 @@ agent-top: a worker while its process lives, a stage hub while it runs. Read-onl
 ## Server and page
 
 ```bash
-./build.sh                  # needs go and swiftc; writes build/hub-viz and build/DelamainLive.saver
+./build.sh                  # needs go, swiftc and node 18+; writes build/hub-viz and build/DelamainLive.saver
 build/hub-viz               # http://127.0.0.1:8765/
 ```
 
@@ -295,6 +295,9 @@ city generator value for value, so both draw the same city; `saver/Feed.swift` r
 server must be running. The static city is a bitmap at the screen's backing resolution for the camera's resting view;
 everything that moves is a layer. The roster is drawn as on the page, without pinning or hover: the saver is not
 interactive. While it runs, the saver keeps the display awake.
+The Metal port of the WebGL city (`saver/METAL-PORT.md`) bakes its static geometry at build time: `build.sh` runs the
+page's own `assets/gl/main.js` in `node` (18 or newer) through `saver/metal/bake.mjs` and stops with a message when `node`
+is missing.
 
 Settings, all in the `dev.delamain.saver` defaults suite (`defaults write dev.delamain.saver <key> …`):
 

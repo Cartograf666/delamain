@@ -53,6 +53,8 @@ struct DumpClock {
 /// The S1 overlay: Core Animation text over the Metal layer, with the same counter the Metal digits draw.
 final class ProbeHUD: HUDProvider {
     var counter: UInt32 = 0, info = "", instance = 0
+    /// S2 `scene=static`: a small corner label over the city instead of the card's large counter.
+    var staticCity = false
     private var title: TextL!, count: TextL!, detail: TextL!
     private var size = CGSize.zero
 
@@ -67,6 +69,15 @@ final class ProbeHUD: HUDProvider {
 
     func update(frame: SimFrame, now: Double) {
         let u = max(0.6, min(size.width / 1728, 1.4))
+        if staticCity {
+            title.set("DELAMAIN METAL  static city  view \(instance)", 13 * u)
+            title.place(20 * u, baseline: 28 * u, align: 0)
+            count.set(String(format: "frame %08u", counter), 12 * u)
+            count.place(20 * u, baseline: 46 * u, align: 0)
+            detail.set(info, 11 * u)
+            detail.place(20 * u, baseline: 62 * u, align: 0)
+            return
+        }
         title.set("DELAMAIN METAL PROBE  view \(instance)", 22 * u)
         title.place(28 * u, baseline: 46 * u, align: 0)
         count.set(String(format: "CA overlay frame %08u", counter), 34 * u)
@@ -96,7 +107,8 @@ final class CityRenderer {
     private var dumpClock = DumpClock()
     private var dumpSerial = 0
     private var pendingDump: String?
-    var onDumpWritten: ((String, UInt32) -> Void)?
+    /// path, the counter shown, the frame's `now` (ms on the CityRuntime clock): a test renders the same moment to compare
+    var onDumpWritten: ((String, UInt32, Double) -> Void)?
 
     // main thread only; the GPU's completion handler hops here
     private var visible = false, occlusion = "none"
@@ -221,7 +233,7 @@ final class CityRenderer {
         var dumpPath = pendingDump
         pendingDump = nil
         if dumping, dumpClock.due(wall: wall, frame: counter), dumpPath == nil {
-            dumpPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("delamain-metal-v\(instance)-\(dumpSerial % 8).png")
+            dumpPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("delamain-metal-p\(getpid())-v\(instance)-\(dumpSerial % 8).png")   // pid: tests of other worktrees share the temp dir
             dumpSerial += 1
         }
         let shown = dumping ? dumpClock.shown(wall: wall, frame: counter) : counter
@@ -265,70 +277,82 @@ final class CityRenderer {
             return cb.makeRenderCommandEncoder(descriptor: d)
         }
 
-        // 1: glow, 960x540, without MSAA
-        if let e = pass(glow!, nil, glowDepth, .clear) {
-            e.setRenderPipelineState(probe.meshGlow)
-            e.setDepthStencilState(probe.depthWrite)
-            e.setVertexBuffer(probe.mesh, offset: 0, index: 0)
-            e.setVertexBuffer(ring, offset: base + RingLayout.viewGlow, index: 1)
-            e.setFragmentBuffer(ring, offset: base + RingLayout.viewGlow, index: 0)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: ProbeMesh.vertexCount)
-            e.setRenderPipelineState(probe.squareGlow)
-            e.setVertexBuffer(ring, offset: base + RingLayout.probeGlow, index: 0)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
-            runtime.painterPass?.encode(frame.soft, target: .glow, encoder: e, vertices: ring, offset: base + softOffset, uniforms: viewGlow)
-            e.endEncoding()
-        }
+        if let city = runtime.staticScene {
+            // S2: the baked city at the home view of this screen, through the same encoder metal-frame uses
+            let (vw, vh) = (Double(size.width), Double(size.height))
+            let cam = StaticScene.cameraUniform(StaticScene.homeCamera(width: vw, height: vh), width: vw, height: vh)
+            city.encode(cb: cb, targets: FrameTargets(glow: glow!, temp: temp!, wide: wide!, glowDepth: glowDepth!, msaa: msaa!, depth: depth!),
+                        output: drawable.texture, frame: frame, seconds: frame.now / 1000, camera: cam,
+                        ring: FrameRing(buffer: ring, base: base, softOffset: softOffset, sharpOffset: sharpOffset),
+                        painter: runtime.painterPass, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        } else {
+            // 1: glow, 960x540, without MSAA
+            if let e = pass(glow!, nil, glowDepth, .clear) {
+                e.setRenderPipelineState(probe.meshGlow)
+                e.setDepthStencilState(probe.depthWrite)
+                e.setVertexBuffer(probe.mesh, offset: 0, index: 0)
+                e.setVertexBuffer(ring, offset: base + RingLayout.viewGlow, index: 1)
+                e.setFragmentBuffer(ring, offset: base + RingLayout.viewGlow, index: 0)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: ProbeMesh.vertexCount)
+                e.setRenderPipelineState(probe.squareGlow)
+                e.setVertexBuffer(ring, offset: base + RingLayout.probeGlow, index: 0)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                runtime.painterPass?.encode(frame.soft, target: .glow, encoder: e, vertices: ring, offset: base + softOffset, uniforms: viewGlow)
+                e.endEncoding()
+            }
 
-        // 2-5: blur
-        func blur(_ source: MTLTexture, into destination: MTLTexture, _ dir: SIMD2<Float>) {
-            guard let e = pass(destination, nil, nil, .dontCare) else { return }
-            var d = dir
-            e.setRenderPipelineState(probe.blur)
-            e.setFragmentTexture(source, index: 0)
-            e.setFragmentSamplerState(probe.sampler, index: 0)
-            e.setFragmentBytes(&d, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            e.endEncoding()
-        }
-        blur(glow!, into: temp!, SIMD2<Float>(2.0 / 960, 0))
-        blur(temp!, into: glow!, SIMD2<Float>(0, 2.0 / 540))
-        blur(glow!, into: wide!, SIMD2<Float>(10.0 / 960, 0))
-        blur(wide!, into: temp!, SIMD2<Float>(0, 10.0 / 540))
+            // 2-5: blur
+            func blur(_ source: MTLTexture, into destination: MTLTexture, _ dir: SIMD2<Float>) {
+                guard let e = pass(destination, nil, nil, .dontCare) else { return }
+                var d = dir
+                e.setRenderPipelineState(probe.blur)
+                e.setFragmentTexture(source, index: 0)
+                e.setFragmentSamplerState(probe.sampler, index: 0)
+                e.setFragmentBytes(&d, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                e.endEncoding()
+            }
+            blur(glow!, into: temp!, SIMD2<Float>(2.0 / 960, 0))
+            blur(temp!, into: glow!, SIMD2<Float>(0, 2.0 / 540))
+            blur(glow!, into: wide!, SIMD2<Float>(10.0 / 960, 0))
+            blur(wide!, into: temp!, SIMD2<Float>(0, 10.0 / 540))
 
-        // 6: the main pass, MSAA 4x, resolved into the drawable
-        if let e = pass(msaa!, drawable.texture, depth, .clear) {
-            e.setRenderPipelineState(probe.meshMain)
-            e.setDepthStencilState(probe.depthWrite)
-            e.setVertexBuffer(probe.mesh, offset: 0, index: 0)
-            e.setVertexBuffer(ring, offset: base + RingLayout.viewMain, index: 1)
-            e.setFragmentBuffer(ring, offset: base + RingLayout.viewMain, index: 0)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: ProbeMesh.vertexCount)
+            // 6: the main pass, MSAA 4x, resolved into the drawable
+            if let e = pass(msaa!, drawable.texture, depth, .clear) {
+                e.setRenderPipelineState(probe.meshMain)
+                e.setDepthStencilState(probe.depthWrite)
+                e.setVertexBuffer(probe.mesh, offset: 0, index: 0)
+                e.setVertexBuffer(ring, offset: base + RingLayout.viewMain, index: 1)
+                e.setFragmentBuffer(ring, offset: base + RingLayout.viewMain, index: 0)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: ProbeMesh.vertexCount)
 
-            e.setRenderPipelineState(probe.squareMain)
-            e.setVertexBuffer(ring, offset: base + RingLayout.probeMain, index: 0)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
-            runtime.painterPass?.encode(frame.sharp, target: .main, encoder: e, vertices: ring, offset: base + sharpOffset, uniforms: viewMain)
+                e.setRenderPipelineState(probe.squareMain)
+                e.setVertexBuffer(ring, offset: base + RingLayout.probeMain, index: 0)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                runtime.painterPass?.encode(frame.sharp, target: .main, encoder: e, vertices: ring, offset: base + sharpOffset, uniforms: viewMain)
 
-            e.setDepthStencilState(probe.depthOff)
-            e.setFragmentBuffer(ring, offset: base + RingLayout.probeMain, index: 0)
-            e.setRenderPipelineState(probe.card)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            e.setRenderPipelineState(probe.digits)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            e.setRenderPipelineState(probe.combine)
-            e.setFragmentSamplerState(probe.sampler, index: 0)
-            e.setFragmentTexture(glow, index: 0)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            e.setFragmentTexture(temp, index: 0)
-            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            e.endEncoding()
+                e.setDepthStencilState(probe.depthOff)
+                e.setFragmentBuffer(ring, offset: base + RingLayout.probeMain, index: 0)
+                e.setRenderPipelineState(probe.card)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                e.setRenderPipelineState(probe.digits)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                e.setRenderPipelineState(probe.combine)
+                e.setFragmentSamplerState(probe.sampler, index: 0)
+                e.setFragmentTexture(glow, index: 0)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                e.setFragmentTexture(temp, index: 0)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                e.endEncoding()
+            }
+
         }
 
         // 7: the diagnostic read-back
-        if let dumpPath { encodeDump(cb, drawable.texture, path: dumpPath, counter: shown) }
+        if let dumpPath { encodeDump(cb, drawable.texture, path: dumpPath, counter: shown, now: frame.now) }
 
-        vertices = ProbeMesh.vertexCount * 2 + 12 + frame.soft.vertexCount + frame.sharp.vertexCount
+        let drawn = runtime.staticScene.map { c in ["terrain", "city", "roads", "reflect", "ads"].reduce(0) { $0 + (c.city.counts[$1] ?? 0) } }
+        vertices = (drawn ?? ProbeMesh.vertexCount) * 2 + 12 + frame.soft.vertexCount + frame.sharp.vertexCount
         encodeMs += (CACurrentMediaTime() - encodeStart) * 1000
         frames += 1
 
@@ -348,6 +372,7 @@ final class CityRenderer {
         if let p = hud as? ProbeHUD {
             p.counter = shown
             p.instance = instance
+            p.staticCity = runtime.staticScene != nil
             p.info = String(format: "%dx%d  t %.1f s  presentsWithTransaction", w, h, frame.time)
         }
         hud.update(frame: frame, now: frame.now)
@@ -364,18 +389,18 @@ final class CityRenderer {
     }
 
     // ---- the frame dump (section 3.8): CALayer.render(in:) cannot see a CAMetalLayer, so the drawable is blitted to memory ----
-    private func encodeDump(_ cb: MTLCommandBuffer, _ texture: MTLTexture, path: String, counter: UInt32) {
+    private func encodeDump(_ cb: MTLCommandBuffer, _ texture: MTLTexture, path: String, counter: UInt32, now: Double) {
         let w = texture.width, h = texture.height, rowBytes = w * 4
         guard let buffer = device.makeBuffer(length: rowBytes * h, options: .storageModeShared), let blit = cb.makeBlitCommandEncoder() else { return }
         blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: w, height: h, depth: 1),
                   to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * h)
         blit.endEncoding()
         cb.addCompletedHandler { [weak self] _ in
-            DispatchQueue.main.async { self?.writeDump(buffer, w, h, path: path, counter: counter) }
+            DispatchQueue.main.async { self?.writeDump(buffer, w, h, path: path, counter: counter, now: now) }
         }
     }
 
-    private func writeDump(_ buffer: MTLBuffer, _ w: Int, _ h: Int, path: String, counter: UInt32) {
+    private func writeDump(_ buffer: MTLBuffer, _ w: Int, _ h: Int, path: String, counter: UInt32, now: Double) {
         let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info), let target = ctx.data else { return }
@@ -389,7 +414,7 @@ final class CityRenderer {
             guard let dst = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) else { return }
             CGImageDestinationAddImage(dst, image, nil)
             guard CGImageDestinationFinalize(dst) else { return }
-            DispatchQueue.main.async { done?(path, counter) }
+            DispatchQueue.main.async { done?(path, counter, now) }
         }
     }
 }
