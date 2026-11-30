@@ -1,7 +1,7 @@
 // The live city's rare windows (METAL-PORT.md, section 3.7; slice S4): live.js `updateWindows` and `cascade` and the
 // tower windows `prepare` seeds, writing the 6333-window state the window pass draws. Same calls of `live.rand()` in the
 // same order as the page, Double arithmetic, Float storage like the page's Float32Array.
-// PORTED_FROM viz/assets/gl/live.js sha256:80574c3b4e4fc732122f8d5303924e0d5f4b03ff39f6d66c0a2d4a2f4c36299b
+// PORTED_FROM viz/assets/gl/live.js sha256:f2de5fc37925e06ff87242fca1b3c71e80f8ecd6962f171a5dc3b82fa34b5977
 import Foundation
 
 /// Window data that does not fit together: the saver goes to its fallback instead of trapping on an index.

@@ -1,7 +1,7 @@
 // The live city's camera (METAL-PORT.md, section 3.7; slice S4): the page's `cam` with `fit`, `P`, `unit`, `focus`,
 // `moveCamera` and the WebGL view's `world`, `cameraView`, `clampCamera`, value for value in Double, the page's operation order.
-// PORTED_FROM viz/viz.html sha256:c1c5cdf72efcb1d645dc1790a18d1d7b49a45c85d2691b8174b634da35cea11c (cam, P, unit, focus, moveCamera)
-// PORTED_FROM viz/assets/gl/live.js sha256:80574c3b4e4fc732122f8d5303924e0d5f4b03ff39f6d66c0a2d4a2f4c36299b (fit, cameraView, clampCamera)
+// PORTED_FROM viz/viz.html sha256:92284a497eb4894372e2373619e5359681320870c8a1957aa5d932928acf56e6 (cam, P, unit, focus, moveCamera)
+// PORTED_FROM viz/assets/gl/live.js sha256:f2de5fc37925e06ff87242fca1b3c71e80f8ecd6962f171a5dc3b82fa34b5977 (fit, cameraView, clampCamera)
 // PORTED_FROM viz/assets/live/aquarium.js sha256:1672a4fca23a6b291660d5373c505686c04be5b29e798384b633101a0204dd48 (world)
 import Foundation
 

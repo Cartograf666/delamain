@@ -2,9 +2,9 @@
 // stages, hubs and cabs from /state, projects and places from /city, district heat and alerts from the journal, the camera
 // that flies to each line, the rare windows. One per process; S5-S7 read it through `LiveWorld`.
 // Ported value for value; deliberate differences are marked DEVIATION.
-// PORTED_FROM viz/viz.html sha256:c1c5cdf72efcb1d645dc1790a18d1d7b49a45c85d2691b8174b634da35cea11c (applyState, ensureStage, ensureCab, cityProject, loadCity, resolve, worldOf, counts, sweepLanded)
-// PORTED_FROM viz/assets/gl/live.js sha256:80574c3b4e4fc732122f8d5303924e0d5f4b03ff39f6d66c0a2d4a2f4c36299b (GPUCityLive: prepare, placeHubs, district, hubProject, step)
-// PORTED_FROM viz/assets/gl/runtime.js sha256:a5813a892d7a73a09ff43c873adb59fd53f81877a73204f347b5d9661cf2bec6 (owner, mainPad)
+// PORTED_FROM viz/viz.html sha256:92284a497eb4894372e2373619e5359681320870c8a1957aa5d932928acf56e6 (applyState, ensureStage, ensureCab, cityProject, loadCity, resolve, worldOf, counts, sweepLanded)
+// PORTED_FROM viz/assets/gl/live.js sha256:f2de5fc37925e06ff87242fca1b3c71e80f8ecd6962f171a5dc3b82fa34b5977 (GPUCityLive: prepare, placeHubs, district, hubProject, step)
+// PORTED_FROM viz/assets/gl/runtime.js sha256:8690f6a7d295c7ac532b383c7f47da77276e5edfd8f0d3160e96a29aa6088650 (owner, mainPad)
 // PORTED_FROM viz/assets/live/aquarium.js sha256:1672a4fca23a6b291660d5373c505686c04be5b29e798384b633101a0204dd48 (AquariumLiveCity: event, bumpHub, initialize, restoreAlerts)
 // PORTED_FROM viz/assets/live/render.js sha256:f14b3d7a6c6c8b4c246a0b36fe490a3f6c757c1310efa83862e602fdac978187 (LiveCity: initialize)
 // PORTED_FROM viz/assets/live/model.js sha256:b687aed42248c0c360b7f1b1afb9c6461f43a80e4176e82eaaa2e1720f48d3d5 (CityHeat)
@@ -190,6 +190,8 @@ final class LiveTower {
     var lot: LiveLot?
     var project: String?, district: String?
     var pulse = 0.0
+    /// live.js hubSign `t.sign`: where an alerted hub's icon stands on its sign, in screen points (runtime.js drawAlerts, S5).
+    var sign: (x: Double, top: Double, icon: Double)?
     init(key: String, stage: String, machine: String) { self.key = key; self.stage = stage; self.machine = machine; label = stage }
 }
 
@@ -591,6 +593,9 @@ final class LiveState: LiveWorld {
     func screen(_ x: Double, _ y: Double) -> SIMD2<Double> { camera.screen(x, y) }
     func cameraView() -> CameraView { camera.view() }
     func clampCamera(sync: Bool) { camera.clamp(sync: sync) }
+
+    /// live.js hubSign `alerted`: an open alert stands on this hub (its stage's hub is `t`).
+    func alerted(_ t: LiveTower) -> Bool { book.ordered.contains { $0.src == src && stage($0.stage)?.hub === t } }
 
     /// live.js `hubProject(t)`: the project of an open, placed hub whose project is not closed.
     func hubProject(_ t: LiveTower) -> LiveProject? {

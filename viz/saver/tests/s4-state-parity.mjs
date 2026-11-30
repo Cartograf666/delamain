@@ -49,7 +49,7 @@ const page = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script
 const VIZ = ['qs', 'MAP', 'LIVE', 'UI', 'SOURCES', 'ASSET', 'STRINGS', 'ruPlural', 'LANG', 'T', 'C', 'cv', 'W', 'hash', 'mulberry', 'CX', 'DISTRICTS', 'DIST',
   'TINT', 'REPO_HOME', 'SPARE', 'G', 'machines', 'towers', 'cabs', 'beams', 'owner', 'repoDistrict', 'lastLive', 'keyOf', 'engineColor',
   'districtFor', 'ensureStage', 'placeHubs', 'ensureCab', 'land', 'sweepLanded', 'applyState', 'cam', 'K', 'FOLLOW_KEY', 'followOn',
-  'followPref', 'manual', 'ZMIN', 'clamp', 'isoRaw', 'P', 'unit', 'focus', 'pinned', 'onMap', 'clampCam', 'moveCamera', 'resolve', 'worldOf',
+  'followPref', 'manual', 'ZMIN', 'clamp', 'isoRaw', 'P', 'unit', 'focus', 'pinned', 'demoCabs', 'onMap', 'clampCam', 'moveCamera', 'resolve', 'worldOf',
   'layerCity', 'fly', 'cityProject', 'loadCity', 'counts', 'hud'];
 const mapcity = read('assets/map/mapcity.js');
 const MAPCITY = ['toSource', 'world', 'project', 'fade', 'path', 'makeBox'].map(n => grab(mapcity, n, true)).join('\n');

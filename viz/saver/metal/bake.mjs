@@ -20,10 +20,12 @@ export const PICK = {
   roads: {sig: '0:3@0,1:3@12,2:1@24,3:2@28/36', nth: 0, of: 1},
   reflect: {sig: '0:3@0,1:2@12,2:3@20,3:2@32/40', nth: 0, of: 2}, // the second is the empty capture-response water
   fog: {sig: '0:3@0,1:2@12,2:3@20/32', nth: 0, of: 1},
-  winQuad: {sig: '0:2@0/0', nth: 0, of: 2},                   // the second is the hologram's corners
-  winInst: {sig: '2:3@0:d1,3:4@12:d1/28', nth: 0, of: 1},
-  winState0: {sig: '4:4@0:d1/16', nth: 0, of: 1},
-  winTiming: {sig: '5:3@0:d1/12', nth: 0, of: 1},
+  // the window buffers come first; the second of each is the working-district windows' own (workVao, written only
+  // while a district works, district-work.js: slice S7), the third quad is the hologram's corners
+  winQuad: {sig: '0:2@0/0', nth: 0, of: 3},
+  winInst: {sig: '2:3@0:d1,3:4@12:d1/28', nth: 0, of: 2},
+  winState0: {sig: '4:4@0:d1/16', nth: 0, of: 2},
+  winTiming: {sig: '5:3@0:d1/12', nth: 0, of: 2},
 };
 export const STRIDE = {terrain: 24, city: 24, cityLift: 8, roads: 36, reflect: 40, fog: 32, winQuad: 8, winInst: 28,
   winState0: 16, winTiming: 12, winLift: 16, ads: 20, adMeta: 8, holo: 8};
@@ -71,7 +73,8 @@ export async function bake(assets) {
 
   // windows in main.js order, and winLift: the base of corners q0, q1, q3 (origin and both axes).
   const windows = [...S.windows.map(w => [...w, false, false]), ...S.optional.map(w => [w[0], w[1], w[2], w[3], true, w[4]])];
-  if (windows.length * 28 !== out.winInst.length) fail(`windows: ${windows.length} in scene.json, ${out.winInst.length / 28} instances recorded`);
+  for (const [name, stride] of [['winInst', 28], ['winState0', 16], ['winTiming', 12]])
+    if (windows.length * stride !== out[name].length) fail(`windows: ${windows.length} in scene.json, ${out[name].length / stride} ${name} records`);
   const winLift = Buffer.alloc(windows.length * 16);
   windows.forEach(([q, , layer], i) => {
     const id = S.owners[Math.floor(layer)], building = buildings.has(id) ? id : NONE;

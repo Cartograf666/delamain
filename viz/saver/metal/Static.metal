@@ -1,6 +1,8 @@
 // The static city (S2): main.js programs 1-8, 10-12 line for line (METAL-PORT.md, sections 1.3, 1.4, 3.4).
-// PORTED_FROM viz/assets/gl/main.js viz/assets/gl/hologram.js GLSL sha256:da7207e7bdb510fccc2c48db1040d8557377dfb36db3cff304906b00bab7b1b9
+// PORTED_FROM viz/assets/gl/main.js viz/assets/gl/hologram.js GLSL sha256:f7094d245c2212da68e0c8688e1dcedac43a8a0e7c7852bce89ed4bc12a1b7f8
 //   (tests/s2-bake-check.mjs hashes the GLSL template literals of both files and warns when they move past this line)
+//   The hash covers main.js `workHalo` (the halo of working-district windows, drawn only while a district works); it is
+//   slice S7's and not ported here. Every program the static city draws is unchanged since 4aa6d64.
 // Compiled as its own library with Common.metal in front. Buffer 1 of every vertex function and buffer 0 of every
 // fragment function is ViewU.
 

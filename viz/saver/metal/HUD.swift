@@ -5,9 +5,9 @@
 // (mapcity.js labelPosition).
 // DEVIATION (METAL-PORT.md section 6.2, for the owner's review): the owner plate stands on the top of the owner tower
 // (`aq.owner.p` − 12 px), not on mapcity's hit-test anchor; a closed hub's plate stands on its pad's roof the same way.
-// PORTED_FROM viz/viz.html sha256:c1c5cdf72efcb1d645dc1790a18d1d7b49a45c85d2691b8174b634da35cea11c (hud, renderRoster, tick, shortModel)
-// PORTED_FROM viz/assets/gl/live.js sha256:80574c3b4e4fc732122f8d5303924e0d5f4b03ff39f6d66c0a2d4a2f4c36299b (hubSign)
-// PORTED_FROM viz/assets/gl/runtime.js sha256:a5813a892d7a73a09ff43c873adb59fd53f81877a73204f347b5d9661cf2bec6 (names)
+// PORTED_FROM viz/viz.html sha256:92284a497eb4894372e2373619e5359681320870c8a1957aa5d932928acf56e6 (hud, renderRoster, tick, shortModel)
+// PORTED_FROM viz/assets/gl/live.js sha256:f2de5fc37925e06ff87242fca1b3c71e80f8ecd6962f171a5dc3b82fa34b5977 (hubSign)
+// PORTED_FROM viz/assets/gl/runtime.js sha256:8690f6a7d295c7ac532b383c7f47da77276e5edfd8f0d3160e96a29aa6088650 (names)
 // PORTED_FROM viz/assets/map/mapcity.js sha256:254377f38daa6119bd737b3c82cfd3027e50c7476f3801d5e78eee0bf57fa9b5 (labelPosition, drawSign)
 // PORTED_FROM viz/assets/gl/hubs.js sha256:d4fc1471caa8fe32bd2945397b42b67680cdcf36a0bcedf05bf44de574f9fb17 (hubSignal)
 // PORTED_FROM viz/assets/gl/growth.js sha256:b3d0edae592a7ee1aa7665a6612d6c70ac2d57432832332d7018864bab66eab0 (displayColour)
@@ -279,8 +279,12 @@ final class LiveHUD: HUDProvider {
             guard let lot = t.lot else { continue }
             if let project = live.hubProject(t), let b = lot.building, let g = live.data.buildings.first(where: { $0.id == b })?.sign {
                 let ax = (g.x - v.x) * k, ay = (g.y - g.z * 0.45 - v.y) * k
+                // a question or blocker stands on its hub's sign: the place above the plate is reserved, so no other sign takes it
+                let icon: CGFloat = live.alerted(t) ? CGFloat(max(40, 52 * k)) : 0
                 let w = textWidth(t.label, signSize) + 14, h = signSize + 6
-                guard let r = labelPosition(ax, ay + h / 2 - 4, w, h, reserved: &reserved) else { continue }
+                guard let at = labelPosition(ax, ay + h / 2 - 4, w, h + icon, reserved: &reserved) else { t.sign = nil; continue }
+                let r = CGRect(x: at.minX, y: at.minY + icon, width: at.width, height: at.height - icon)
+                t.sign = icon > 0 ? (Double(r.midX), Double(r.minY), Double(icon)) : nil
                 let s = hubSignal(questions: t.questions, now: now, reduced: live.reduceMotion)
                 let colour = s.gold ? Pal.gold : displayColour(project.colour), a = s.gold ? 0.35 + 0.65 * s.k : 1
                 let moved = hypot(r.midX - ax, r.maxY - 5 - (ay + h / 2 - 4)) > 2
