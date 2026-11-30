@@ -46,7 +46,9 @@ export async function bake(assets) {
   const adBuffers = bySig(ADS.sig);
   if (adBuffers.length !== ADS.of || adBuffers.some(b => b.data.length !== 6 * 20)) fail(`ads: expected ${ADS.of} quads of format ${ADS.sig}`);
   out.ads = Buffer.concat(adBuffers.map(b => b.data));
-  if (out.winQuad.length !== 48) fail('winQuad: expected 6 vertices of uv2');
+  // the window quad, not the hologram's corners (the work quad is the same bytes)
+  const quad = [0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1];
+  if (!Buffer.from(out.winQuad.buffer, out.winQuad.byteOffset, out.winQuad.length).equals(Buffer.from(new Float32Array(quad).buffer))) fail(`winQuad: expected the unit quad ${quad}`);
 
   const growth = await page.import(path.join(assets, 'growth.js'));
   const buildings = new Map(S.buildings.map(b => [b.id, b]));

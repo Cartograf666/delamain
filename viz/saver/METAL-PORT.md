@@ -100,8 +100,10 @@ scene(e) (main.js:182):  clear (0,0,0,1)
 | 11 | `blur` (52) | полноэкранный | `art, direction` | нет | 4 раза, 960×540 | — | must |
 | 12 | `combine` (54) | полноэкранный | `art` | ONE,ONE / выкл. | основной ×2 | — | must |
 | 13 | `selection.js` mask/edge | pos3 / полноэкранный | `value; silhouette, depths, pixel, tint` | ONE,ONE | по выбору | — | out |
+| 14 | `workHalo` (21e286c) + `win` на `workVao` | uv2; экземпляр как у `win` (28/16/12 B), свой малый буфер | `camera` (`win`: как в 6) | ONE,ONE / тест, без записи; `win` — как в 6 | `workHalo` только основной | окна работающего района, только при `workCount > 0` | must, **S7** |
 
-13 программ = 26 шейдеров (зонд перехватил ровно 26 `shaderSource`). Кадр без painter — 42 вызова отрисовки.
+14 программ = 28 шейдеров (на `4aa6d64` зонд перехватил ровно 26 `shaderSource`; `workHalo` добавлена в 21e286c, §4.4).
+Кадр без painter и без работы района — 42 вызова отрисовки (у статики их число не изменилось).
 
 ### 1.4 Структура GLSL (то, что переносится в MSL дословно)
 
@@ -788,7 +790,10 @@ DoD: `hubHeightFactor, scalableHub, scaledBuilding, raiseClearance, hubGeometry,
 
 **S7. Фейерверки и «работа в районе».** Файлы: `metal/Celebrations.swift`, `metal/DistrictWork.swift`, `tests/s7-*`.
 Как S5.
+Также окна работающего района: `main.js setWorkWindows/writeWorkWindows`, `win` на `workVao` и `workHalo` (программа 14,
+§1.3; хеш GLSL в `Static.metal` её уже покрывает, предупреждение `s2-bake-check` о ней не сработает — §4.4).
 DoD: `schedule, particles, passGain, centralPlots, durationOf, levelOf, at, pick, stream` совпадают с JS (1e-9);
+окна района и `workHalo` на уровнях 0–3 проходят пороги живых сцен;
 PR, merge, release в замороженные моменты (приём `window.__t` из `celebrations-headless.cjs`) и уровни 0–3
 `district-work` проходят пороги живых сцен; бюджет 1500 частиц соблюдается; вспышка окон при релизе — по решению §6.
 

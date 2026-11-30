@@ -105,6 +105,22 @@ struct S4HUD {
             print("INFO hub \(t.stage): placed \(t.lot != nil) open-project \(live.hubProject(t) != nil) building \(t.lot?.building ?? -1) anchor " +
                   (sign.map { String(format: "%.0f,%.0f", ($0.x - v0.x) * max(1728 / 1800, 1117 / 780.0) * v0.z, ($0.y - $0.z * 0.45 - v0.y) * max(1728 / 1800, 1117 / 780.0) * v0.z) } ?? "none"))
         }
+        // live.js hubSign: an alerted hub on the screen reserves its icon's place above the plate and records t.sign
+        // (x, top, icon = max(40, 52 k)); a hub without an alert, or without a place on the screen, has none
+        let k0 = max(1728 / 1800, 1117 / 780.0) * v0.z, icon0 = max(40, 52 * k0)
+        var signs: [String] = [], wrong: [String] = []
+        for t in live.towers where live.hubProject(t) != nil {
+            let alerted = live.alerted(t), on = (overview["plates"] ?? []).contains(t.label)
+            signs.append("\(t.label):\(alerted ? "alert" : "-"):\(t.sign.map { String(format: "icon %.3f", $0.icon) } ?? "nil")")
+            if alerted && on { if t.sign == nil || abs(t.sign!.icon - icon0) > 1e-9 { wrong.append(t.label) } }
+            else if t.sign != nil { wrong.append(t.label) }
+        }
+        check("alert slot: alerted hubs on the screen carry t.sign with icon max(40, 52k), the others none",
+              // the scene's two lines: fixture-3 BLOCKED (its sign on the screen), fixture-2 QUESTION (its anchor off the screen)
+              wrong.isEmpty && live.towers.contains { $0.label == "fixture-3" && live.alerted($0) && $0.sign != nil }
+                && live.towers.contains { $0.label == "fixture-2" && live.alerted($0) && $0.sign == nil }
+                && live.towers.contains { $0.label == "fixture-1" && !live.alerted($0) && $0.sign == nil },
+              "icon \(String(format: "%.3f", icon0)); alerts \(live.alerts.map { $0.stage + "/" + ($0.items.map { $0.kind }.joined(separator: "+")) }); wrong \(wrong); " + signs.joined(separator: ", "))
         // a line on fixture-6 flies the camera to its hub
         live.event(line("fixture-6", "hub", "@limo approved, go ahead", to: [["fixture-6", "limo"]]))
         run(frames: 75, dump: "s4-hud-focus.png")
