@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 command -v node >/dev/null 2>&1 || { echo "build.sh: node (18 or newer) is needed to bake the saver's city: saver/metal/bake.mjs runs assets/gl/main.js" >&2; exit 1; }
-node -e 'process.exit(+process.versions.node.split(".")[0] < 18)' || { echo "build.sh: node $(node -v) is too old; baking the saver's city needs node 18 or newer" >&2; exit 1; }
+node -e 'process.exit(+(+process.versions.node.split(".")[0] < 18))' || { echo "build.sh: node $(node -v) is too old; baking the saver's city needs node 18 or newer" >&2; exit 1; }
 saver=build/DelamainLive.saver
 rm -rf "$saver"
 mkdir -p "$saver/Contents/MacOS" "$saver/Contents/Resources"

@@ -50,7 +50,7 @@ def metrics(ref, metal):
     # the mean error per 128 px tile (the last row and column of tiles may be partial): a local error the global MAE dilutes
     tiles = [float(diff[y:y + TILE, x:x + TILE].mean()) for y in range(0, h, TILE) for x in range(0, w, TILE)]
     return {
-        "psnr": round(psnr, 3),
+        "psnr": round(float(psnr), 3),
         "mae": round(float(diff.mean()), 4),
         "tile_mae_max": round(max(tiles), 4),
         "p99": int(np.percentile(peak, 99)),
@@ -61,8 +61,8 @@ def metrics(ref, metal):
 
 
 def passes(m, t):
-    return (m["psnr"] >= t["psnr_min"] and m["over16_tol_pct"] <= t["over16_tol_pct_max"]
-            and m["mae"] <= t.get("mae_max", float("inf")) and m["tile_mae_max"] <= t.get("tile_mae_max", float("inf")))
+    return bool(m["psnr"] >= t["psnr_min"] and m["over16_tol_pct"] <= t["over16_tol_pct_max"]   # numpy bools break json
+                and m["mae"] <= t.get("mae_max", float("inf")) and m["tile_mae_max"] <= t.get("tile_mae_max", float("inf")))
 
 
 def limits(t):
