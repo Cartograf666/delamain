@@ -107,7 +107,8 @@ final class CityRenderer {
     private var dumpClock = DumpClock()
     private var dumpSerial = 0
     private var pendingDump: String?
-    var onDumpWritten: ((String, UInt32) -> Void)?
+    /// path, the counter shown, the frame's `now` (ms on the CityRuntime clock): a test renders the same moment to compare
+    var onDumpWritten: ((String, UInt32, Double) -> Void)?
 
     // main thread only; the GPU's completion handler hops here
     private var visible = false, occlusion = "none"
@@ -348,7 +349,7 @@ final class CityRenderer {
         }
 
         // 7: the diagnostic read-back
-        if let dumpPath { encodeDump(cb, drawable.texture, path: dumpPath, counter: shown) }
+        if let dumpPath { encodeDump(cb, drawable.texture, path: dumpPath, counter: shown, now: frame.now) }
 
         let drawn = runtime.staticScene.map { c in ["terrain", "city", "roads", "reflect", "ads"].reduce(0) { $0 + (c.city.counts[$1] ?? 0) } }
         vertices = (drawn ?? ProbeMesh.vertexCount) * 2 + 12 + frame.soft.vertexCount + frame.sharp.vertexCount
@@ -388,18 +389,18 @@ final class CityRenderer {
     }
 
     // ---- the frame dump (section 3.8): CALayer.render(in:) cannot see a CAMetalLayer, so the drawable is blitted to memory ----
-    private func encodeDump(_ cb: MTLCommandBuffer, _ texture: MTLTexture, path: String, counter: UInt32) {
+    private func encodeDump(_ cb: MTLCommandBuffer, _ texture: MTLTexture, path: String, counter: UInt32, now: Double) {
         let w = texture.width, h = texture.height, rowBytes = w * 4
         guard let buffer = device.makeBuffer(length: rowBytes * h, options: .storageModeShared), let blit = cb.makeBlitCommandEncoder() else { return }
         blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: MTLSize(width: w, height: h, depth: 1),
                   to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes, destinationBytesPerImage: rowBytes * h)
         blit.endEncoding()
         cb.addCompletedHandler { [weak self] _ in
-            DispatchQueue.main.async { self?.writeDump(buffer, w, h, path: path, counter: counter) }
+            DispatchQueue.main.async { self?.writeDump(buffer, w, h, path: path, counter: counter, now: now) }
         }
     }
 
-    private func writeDump(_ buffer: MTLBuffer, _ w: Int, _ h: Int, path: String, counter: UInt32) {
+    private func writeDump(_ buffer: MTLBuffer, _ w: Int, _ h: Int, path: String, counter: UInt32, now: Double) {
         let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info), let target = ctx.data else { return }
@@ -413,7 +414,7 @@ final class CityRenderer {
             guard let dst = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) else { return }
             CGImageDestinationAddImage(dst, image, nil)
             guard CGImageDestinationFinalize(dst) else { return }
-            DispatchQueue.main.async { done?(path, counter) }
+            DispatchQueue.main.async { done?(path, counter, now) }
         }
     }
 }

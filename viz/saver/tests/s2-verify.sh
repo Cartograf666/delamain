@@ -63,10 +63,12 @@ stop_hosts() { for p in $(host_pids) $(engine_pids); do kill "$p" 2>/dev/null; d
 start_saver() { open -a ScreenSaverEngine; }
 mark() { wc -l < "$run/server.log" | tr -d ' '; }
 since() { tail -n +$(( $1 + 1 )) "$run/server.log"; }
-# A request the owner must see, not only hear: a terminal banner, a notification and a dialog that closes itself.
+# A request the owner must notice: a sound and a voice (heard while the saver covers every screen), plus a terminal banner,
+# a notification and a dialog that closes itself (drawn on the desktop, so they may stay hidden under the saver).
 ask_owner() { # message
   printf '\n\033[1;7m %s \033[0m\n\n' "$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
   afplay /System/Library/Sounds/Glass.aiff &
+  (say "Move the mouse now"; sleep 1; say "Move the mouse now") >/dev/null 2>&1 &   # the voice reaches the owner while the saver covers every screen
   osascript -e "display notification \"$1\" with title \"Delamain saver check\"" >/dev/null 2>&1
   osascript -e "display dialog \"$1\" with title \"Delamain saver check\" buttons {\"OK\"} default button 1 giving up after 120" >/dev/null 2>&1 &
 }
@@ -91,6 +93,7 @@ defaults export "$container_prefs" "$run/backup/container.plist"
 
 server_pid=""
 finish() {
+  trap '' INT TERM HUP   # a second Ctrl-C must not cut the restore in half
   [ -n "$server_pid" ] && kill "$server_pid" 2>/dev/null
   restore_settings "$run"
   restore_bundle "$run"

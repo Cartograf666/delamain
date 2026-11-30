@@ -15,8 +15,8 @@ path still shows the S1 test card. `s2-verify.sh` sets it for one run and puts e
 
 1. In Terminal, run `viz/saver/tests/s2-verify.sh` from the repository root and press Enter when it asks.
 2. Leave the mouse and keyboard alone while the city shows on every screen (a little over a minute).
-3. When you hear the sound and see the banner, notification or dialog, **move the mouse** once; unlock with Touch ID if
-   the Mac asks.
+3. When you hear a chime and a voice saying "Move the mouse now" (twice), **move the mouse** once; unlock with Touch ID if
+   the Mac asks. The banner, notification and dialog with the same words may stay hidden under the screen saver.
 4. The script puts your previous screen saver and settings back (the S1 test card) and prints a short table.
 5. Send the table and the run directory path (`~/agent-hub/city-saver-metal/coordinator/work/runs/s2-…`, or
    `viz/build/runs/` without the hub) to the hub.

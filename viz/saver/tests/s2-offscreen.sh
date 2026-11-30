@@ -4,6 +4,7 @@
 # per frame at 3456x2234, and the real bundle in the stand-in host with scene=static. Touches nothing outside viz/build
 # and a temp directory: no install, no real defaults, a private hub-viz on a port from the worktree slot.
 # Usage: viz/saver/tests/s2-offscreen.sh [--keep] [--ref <dir>] [--shots <dir>]
+# Exit: 0 all checks ran and passed, 1 a check failed, 3 incomplete (a check did not run), 2 bad arguments.
 #   --ref <dir>   WebGL reference PNGs from s2-capture-ref.cjs; without it they are captured when Playwright is found
 #                 (NODE_PATH, or the Codex runtime path of viz/tests/gl/README.md), otherwise the comparison is NOT RUN.
 #   --shots <dir> copy the renders, heatmaps, compare.json and the contact sheet there.
@@ -39,6 +40,7 @@ done
 [ "$fails" -eq 0 ] && pass "bundle has city.bin, sim.json, Static.metal and the art"
 if node saver/tests/s2-bake-check.mjs --dir "$res" > "$out/bake-check.log" 2>&1; then pass "s2-bake-check on the bundle ($(tail -1 "$out/bake-check.log"))"
 else fail "s2-bake-check on the bundle"; grep FAIL "$out/bake-check.log"; fi
+grep '^WARN' "$out/bake-check.log"   # shader drift (Static.metal behind main.js or hologram.js) warns, it does not fail
 if grep "warning: " "$out/build.log" | grep -q "saver/metal/"; then fail "no compiler warnings in saver/metal"; else pass "no compiler warnings in saver/metal"; fi
 
 echo "== metal-frame: the six views and the GPU time"
@@ -102,22 +104,27 @@ case "$last" in *"scene=static"*) pass "scene=static: the ping reports scene=sta
 fps=$(printf '%s' "$last" | sed -n 's/.*&fps=\([0-9.]*\).*/\1/p')
 case "$fps" in 29.*|30.*|31.*) pass "scene=static: 30 frames a second ($fps)";; *) fail "scene=static: 30 frames a second ($fps)";; esac
 echo "INFO process CPU while drawing: $(kv static cpu_percent) % of one core"
-python3 - "$out/static.server" "$out/metal/home-1000.png" <<'PY' && pass "scene=static: the host's frame dump is the city of metal-frame" || fail "scene=static: the host's frame dump is the city of metal-frame"
-import os, re, sys, urllib.parse
+# the host's dump against metal-frame at the dump's own moment (time= of its ping): the same frame but for the overlay plate
+dumpline=$(grep 'frame=written' "$out/static.server" | tail -1)
+dump=$(printf '%s' "$dumpline" | sed -n 's/.*frame=written&path=\([^& ]*\).*/\1/p' | python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(sys.stdin.read().strip()))')
+dump_ms=$(printf '%s' "$dumpline" | sed -n 's/.*&time=\([0-9.]*\).*/\1/p' | awk '{ if ($1 != "") printf "%.3f", $1 * 1000 }')
+if [ -z "$dump" ] || [ -z "$dump_ms" ]; then fail "scene=static: a dump ping with path and time ($dumpline)"
+elif ! "$out/metal-frame" "$res" "$out/hostframe" --views home --times "$dump_ms" > "$out/hostframe.log" 2>&1; then
+  fail "scene=static: metal-frame renders the dump's moment ($dump_ms ms)"; tail -3 "$out/hostframe.log"
+else
+  python3 - "$dump" "$out/hostframe"/home-*.png "$dump_ms" <<'PY' && pass "scene=static: the host's dump is metal-frame's home at the same time (>= 40 dB)" || fail "scene=static: the host's dump is metal-frame's home at the same time (>= 40 dB)"
+import os, sys
 import numpy as np
 from PIL import Image
-lines = [l for l in open(sys.argv[1], encoding='utf8') if 'frame=written' in l]
-if not lines: print('no dump ping'); sys.exit(1)
-path = urllib.parse.unquote(re.search(r'path=([^& ]+)', lines[-1]).group(1))
-dump = np.asarray(Image.open(path).convert('RGB'), dtype=np.float64); os.remove(path)
+dump = np.asarray(Image.open(sys.argv[1]).convert('RGB'), dtype=np.float64); os.remove(sys.argv[1])
 home = np.asarray(Image.open(sys.argv[2]).convert('RGB'), dtype=np.float64)
 if dump.shape != home.shape: print('size', dump.shape, home.shape); sys.exit(1)
-mask = np.ones(dump.shape[:2], bool); mask[:160, :900] = False   # the corner label of the overlay
-mse = ((dump - home) ** 2)[mask].mean(); psnr = 10 * np.log10(255 ** 2 / mse)
-# the ads, reflections and hologram move between the two moments (the same city scores about 30 dB); a different picture far less
-print(f'INFO host dump vs metal-frame home-1000: PSNR {psnr:.2f} dB outside the label')
-sys.exit(0 if psnr >= 26 else 1)
+mask = np.ones(dump.shape[:2], bool); mask[:160, :900] = False   # the overlay's plate in the top-left corner
+mse = ((dump - home) ** 2)[mask].mean(); psnr = float('inf') if mse == 0 else 10 * np.log10(255 ** 2 / mse)
+print(f'INFO host dump vs metal-frame home at {sys.argv[3]} ms: PSNR {psnr:.2f} dB outside the plate')
+sys.exit(0 if psnr >= 40 else 1)
 PY
+fi
 if scenario card "$bundle" 4 0 -renderer metal -diagnostics "$yes" -ignoreOcclusion "$yes"; then pass "no scene key: runs"; else fail "no scene key: runs"; fi
 grep 'saver=metal&renderer=metal&fps' "$out/card.server" | tail -1 | grep -q 'scene=card' && pass "no scene key: the S1 test card, as before" || fail "no scene key: the S1 test card, as before"
 # no city.bin: the Metal path refuses the static scene and the old saver takes over (section 3.9)
@@ -136,6 +143,10 @@ if [ -n "$shots" ]; then
   echo "INFO evidence copied to $shots"
 fi
 echo
-if [ "$fails" -eq 0 ]; then echo "S2 OFFSCREEN: ALL PASS ($notrun not run)"; else echo "S2 OFFSCREEN: $fails FAILED ($notrun not run)"; fi
+# exit 0 only when every check ran and passed; 1 on a failure; 3 when nothing failed but a check did not run (no Chrome
+# or Playwright: the WebGL comparison, the point of S2, is missing, so the run is not a pass)
+if [ "$fails" -gt 0 ]; then echo "S2 OFFSCREEN: $fails FAILED ($notrun not run)"; code=1
+elif [ "$notrun" -gt 0 ]; then echo "S2 OFFSCREEN: INCOMPLETE ($notrun not run)"; code=3
+else echo "S2 OFFSCREEN: ALL PASS"; code=0; fi
 cleanup
-[ "$fails" -eq 0 ]
+exit $code

@@ -66,7 +66,7 @@ final class DelamainLiveView: ScreenSaverView {
         r.resize(bounds.size, scale: backing)
         if diagnostics {
             runtime.useFeed(Feed(base: serverURL, quietSeconds: nil))
-            r.onDumpWritten = { [weak self] path, counter in self?.reportDump(path, counter) }
+            r.onDumpWritten = { [weak self] path, counter, now in self?.reportDump(path, counter, now) }
         }
         if running && !enginePaused { start(r) }
     }
@@ -280,7 +280,8 @@ final class DelamainLiveView: ScreenSaverView {
         pinger?.ping("/state?saver=metal&view=\(instance)&" + query)
     }
 
-    private func reportDump(_ path: String, _ counter: UInt32) {
-        ping("renderer=metal&frame=written&path=\(encoded(path))&counter=\(counter)")
+    private func reportDump(_ path: String, _ counter: UInt32, _ now: Double) {
+        // time: the dumped frame's main.js time in seconds, full precision (the periodic ping rounds to 0.01 s)
+        ping("renderer=metal&frame=written&path=\(encoded(path))&counter=\(counter)&time=\(String(format: "%.6f", now / 1000))")
     }
 }
