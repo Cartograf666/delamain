@@ -160,7 +160,7 @@ struct S1Offscreen {
         let frames = 120
         var dumps: [(path: String, t: Double, counter: UInt32)] = []
         var written = 0
-        renderer.onDumpWritten = { _, _ in written += 1 }
+        renderer.onDumpWritten = { _, _, _ in written += 1 }
         let times: [Int: Double] = [10: 0.0167, 90: 3.0]   // chosen so that the square is clear of the digit plate
         for i in 1...frames {
             let wanted = times[i]
