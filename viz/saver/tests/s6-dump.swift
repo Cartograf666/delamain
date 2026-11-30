@@ -118,7 +118,7 @@ struct S6Dump {
             func snap() -> [Any] { obstacles.map { [$0.id, $0.height, flat($0.polygon)] as [Any] } }
             let before = snap()
             let counts = (input["clearance"] as! [[String: Any]]).enumerated().map { i, c in
-                raiseClearance(obstacles, byId[int(c["b"])]!, num(c["k"]) + (perturb == "clearance" && i == 50 ? 0.1 : 0))
+                raiseClearance(obstacles, byId[int(c["b"])]!, num(c["k"]) + (perturb == "clearance" && i == 49 ? 0.1 : 0))
             }
             out["clearance"] = ["before": before, "counts": counts, "after": snap()] as [String: Any]
         }
@@ -127,7 +127,7 @@ struct S6Dump {
         func owners(_ v: Any?) -> [LivePlotOwner] {
             (v as! [[String: Any]]).enumerated().map { i, o in
                 LivePlotOwner(id: int(o["id"]), owner: o["owner"] as? String ?? "", dark: (o["dark"] as? NSNumber)?.boolValue ?? false,
-                              level: int(o["level"]) + (perturb == "lift" && i == 100 ? 1 : 0), reserved: (o["reserved"] as? NSNumber)?.boolValue ?? false)
+                              level: int(o["level"]) + (perturb == "lift" && i % 10 == 1 ? 1 : 0), reserved: (o["reserved"] as? NSNumber)?.boolValue ?? false)
             }
         }
         out["lifts"] = (input["lifts"] as! [[String: Any]]).map { c -> [String: Any] in
