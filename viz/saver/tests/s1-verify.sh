@@ -11,14 +11,16 @@ viz=$(cd "$(dirname "$0")/../.." && pwd)
 bundle=$viz/build/DelamainLive.saver
 hubviz=$viz/build/hub-viz
 installed="$HOME/Library/Screen Savers/DelamainLive.saver"
-container_prefs="$HOME/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Preferences/dev.delamain.saver"
+saver_domain=${SAVER_DOMAIN:-dev.delamain.saver}   # overridable only so the restore can be tested on a scratch domain
+container_prefs=${SAVER_CONTAINER_PREFS:-$HOME/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Preferences/dev.delamain.saver}
+. "$(dirname "$0")/prefs-backup.sh"
 port=${S1_PORT:-18765}
 show=${S1_SHOW:-60}
 server=http://127.0.0.1:$port
 
 restore_settings() {
-  [ -f "$1/backup/suite.plist" ] && defaults import dev.delamain.saver "$1/backup/suite.plist"
-  [ -f "$1/backup/container.plist" ] && defaults import "$container_prefs" "$1/backup/container.plist"
+  prefs_restore "$saver_domain" "$1/backup/suite.plist"
+  prefs_restore "$container_prefs" "$1/backup/container.plist"
   return 0
 }
 
@@ -61,12 +63,12 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM
 
-defaults export dev.delamain.saver "$run/backup/suite.plist"
-defaults export "$container_prefs" "$run/backup/container.plist"
+prefs_backup "$saver_domain" "$run/backup/suite.plist"
+prefs_backup "$container_prefs" "$run/backup/container.plist"
 [ -d "$installed" ] && cp -R "$installed" "$run/backup/"
 
-set_key() { defaults write dev.delamain.saver "$1" "$2" "$3"; defaults write "$container_prefs" "$1" "$2" "$3"; }
-del_key() { defaults delete dev.delamain.saver "$1" 2>/dev/null; defaults delete "$container_prefs" "$1" 2>/dev/null; return 0; }
+set_key() { defaults write "$saver_domain" "$1" "$2" "$3"; defaults write "$container_prefs" "$1" "$2" "$3"; }
+del_key() { defaults delete "$saver_domain" "$1" 2>/dev/null; defaults delete "$container_prefs" "$1" 2>/dev/null; return 0; }
 host_pids() { pgrep -x legacyScreenSaver; }
 engine_pids() { pgrep -x ScreenSaverEngine; }
 stop_hosts() { for p in $(host_pids) $(engine_pids); do kill "$p" 2>/dev/null; done; sleep 2; }
