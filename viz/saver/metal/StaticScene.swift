@@ -18,6 +18,10 @@ final class StaticScene {
     private let device: MTLDevice
     private let terrain, cityPipe, road, window, ad, reflect, holo: [PassTarget: MTLRenderPipelineState]
     private let ground, fog, blur, combine: MTLRenderPipelineState
+    /// S7: main.js `workHalo`, the halo of each lit window of a working district (main pass only, additive).
+    private let workHalo: MTLRenderPipelineState
+    /// S7: the constant per-instance buffers of the work windows (timing (0, 0, 99) and no lift), by instance count.
+    private var workConstant: (count: Int, timing: MTLBuffer, lift: MTLBuffer)?
     private let depthWrite, depthTest, depthOff: MTLDepthStencilState
     private let linear, mipmapped: MTLSamplerState
     private let adTextures: [String: MTLTexture]
@@ -78,6 +82,7 @@ final class StaticScene {
         fog = try pipe("fog_vs", "fog_fs", .glow, .add, fogV)
         blur = try pipe("full_vs", "blur_fs", .blur)
         combine = try pipe("full_vs", "combine_fs", .main, .add)
+        workHalo = try pipe("work_halo_vs", "work_halo_fs", .main, .add)
 
         func depth(_ compare: MTLCompareFunction, _ write: Bool) throws -> MTLDepthStencilState {
             let d = MTLDepthStencilDescriptor()
@@ -181,7 +186,7 @@ final class StaticScene {
         // 1: glow, 960x540, no MSAA: scene(1), then the fog
         if let e = pass(t.glow, resolve: nil, depth: t.glowDepth, clear: true) {
             e.label = "glow"
-            scene(e, .glow, view, emission: 1, seconds: seconds, ring: ring, reduceMotion: reduceMotion)
+            scene(e, .glow, view, emission: 1, seconds: seconds, ring: ring, reduceMotion: reduceMotion, frame: frame)
             var v = view; v.emission = 1
             painter?.encode(frame.soft, target: .glow, encoder: e, vertices: ring.buffer, offset: ring.base + ring.softOffset, uniforms: v)
             e.setDepthStencilState(depthOff)
@@ -216,7 +221,7 @@ final class StaticScene {
             e.setRenderPipelineState(ground)
             e.setFragmentBytes(&v, length: MemoryLayout<ViewUniforms>.stride, index: 0)
             e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            scene(e, .main, view, emission: 0, seconds: seconds, ring: ring, reduceMotion: reduceMotion)
+            scene(e, .main, view, emission: 0, seconds: seconds, ring: ring, reduceMotion: reduceMotion, frame: frame)
             painter?.encode(frame.sharp, target: .main, encoder: e, vertices: ring.buffer, offset: ring.base + ring.sharpOffset, uniforms: v)
             var height = Float(output.height)
             e.setDepthStencilState(depthOff)
@@ -233,7 +238,7 @@ final class StaticScene {
 
     /// main.js `scene(e)` after the clear and the ground: terrain, reflections, roads, city, windows, ads, hologram.
     private func scene(_ e: MTLRenderCommandEncoder, _ target: PassTarget, _ base: ViewUniforms, emission: Float, seconds: Double,
-                       ring: FrameRing, reduceMotion: Bool) {
+                       ring: FrameRing, reduceMotion: Bool, frame: SimFrame) {
         var v = base
         v.emission = emission
         func uniforms(fade: Float, time: Float? = nil) {
@@ -279,6 +284,7 @@ final class StaticScene {
         e.setVertexBuffer(r, offset: ring.base + RingLayout.lift, index: 6)
         uniforms(fade: 0)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: CityCounts.windows)
+        workWindows(e, target, frame: frame, ring: ring)
         // ads: the frame of each is picked by the clock, in Double as JS does
         e.setRenderPipelineState(ad[target]!)
         e.setVertexBuffer(city.ads, offset: 0, index: 0)
@@ -301,6 +307,38 @@ final class StaticScene {
         uniforms(fade: 0, time: Float(ht))
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         e.setDepthStencilState(depthTest)   // painter: depth-tested, not written
+    }
+
+    /// S7, main.js `frame`: while a district works, its windows (the `win` program on `workVao`: the same unit quad, the
+    /// instances and states district-work.js writes, timing (0, 0, 99), no lift) and, in the main pass only, their halos
+    /// (`workHalo`, ONE/ONE, depth-tested without writes). `ponytail`: per-frame buffers; a ring slot if profiling asks.
+    private func workWindows(_ e: MTLRenderCommandEncoder, _ target: PassTarget, frame: SimFrame, ring: FrameRing) {
+        let count = min(frame.workInstances.count / 7, frame.workState.count / 4)
+        guard count > 0,
+              let inst = device.makeBuffer(bytes: frame.workInstances, length: count * 28, options: .storageModeShared),
+              let state = device.makeBuffer(bytes: frame.workState, length: count * 16, options: .storageModeShared) else { return }
+        if workConstant == nil || workConstant!.count < count {
+            var timing = [Float](repeating: 0, count: count * 3)
+            for i in 0..<count { timing[i * 3 + 2] = 99 }
+            var lift = [UInt8](repeating: 0, count: count * 16)
+            for i in 0..<count { lift[i * 16] = 0xFF; lift[i * 16 + 1] = 0xFF }   // building 0xFFFF: work windows are lifted on the CPU
+            guard let t = device.makeBuffer(bytes: timing, length: timing.count * 4, options: .storageModeShared),
+                  let l = device.makeBuffer(bytes: lift, length: lift.count, options: .storageModeShared) else { return }
+            workConstant = (count, t, l)
+        }
+        e.setRenderPipelineState(window[target]!)
+        e.setVertexBuffer(city.winQuad, offset: 0, index: 0)
+        e.setVertexBuffer(inst, offset: 0, index: 2)
+        e.setVertexBuffer(state, offset: 0, index: 3)
+        e.setVertexBuffer(workConstant!.timing, offset: 0, index: 4)
+        e.setVertexBuffer(workConstant!.lift, offset: 0, index: 5)
+        e.setVertexBuffer(ring.buffer, offset: ring.base + RingLayout.lift, index: 6)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: count)
+        guard target == .main else { return }
+        e.setDepthStencilState(depthTest)
+        e.setRenderPipelineState(workHalo)
+        e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: count)
+        e.setDepthStencilState(depthWrite)
     }
 
     /// The targets of a view of `w` x `h` drawable pixels.
