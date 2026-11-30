@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.30 — 2026-11-30
+
 - Bind an `await` to a task and a pull or merge request to record first-attempt CI evidence from GitHub
   or GitLab. A retry cannot erase a known first failure. CI without a configured policy records the inferred
   check set. Provider gaps remain unknown and leave the wait verdict intact.
