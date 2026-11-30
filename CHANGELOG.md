@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0 — 2026-11-30
+
 - **Work in a district lights it from the main tower outwards.** A project with working agents gets more light with each level (1, 2, 3 and more agents), nearest the tower first: the scene's windows give way to a full grid over its facades, 14/32/58 % lit, warm and neon, each with its own soft halo; scattered lights of their own colours along its roads; both trade places now and then; a soft pool of light around the tower grows with the level; roof twinkles, rising light motes and short streaks along its own streets; the glow breathes slowly. The ground ring is gone. Reduced motion shows the same strength, steady. Empty, unseated or closed projects show nothing.
 
 - **Territory growth as a gradual recolouring.** Plots that changed owner since the previous day cross-fade from the old owner's tint to the new one over about 25 s, plot by plot from the border inward, instead of a wave; reduced motion switches at once. The test panel's «Район растёт» replays it on built border plots and «Сброс всего» undoes it.
@@ -52,6 +54,14 @@
 - **A taxi flies one arc.** It climbs and comes down along its route instead of rising, cruising, stopping over the pad and sinking: a landing no longer hangs for 4-8 s. The arc keeps clear of the buildings under it; where a taller neighbour stands at the pad it falls back to a short vertical approach. A taxi leans into turns and swings round to a new side, and its cargo turns with it. The landing effect is half as strong and smaller. Taxis are 1.65x larger: in flight each has a stronger trail, a halo and an outline in its sprite's own colour, and parked it sits in a slow ring on its pad.
 
 - **A question or blocker stands on its hub's sign,** in the tower's colour, with thick lines and a minimum size from afar; other signs keep off its place.
+
+## 1.0.30 — 2026-11-30
+
+- Bind an `await` to a task and a pull or merge request to record first-attempt CI evidence from GitHub
+  or GitLab. A retry cannot erase a known first failure. CI without a configured policy records the inferred
+  check set. Provider gaps remain unknown and leave the wait verdict intact.
+- `retro measure` freezes task evidence and reports outcomes by difficulty, kind, change class, engine, model and
+  effort. Claude token totals use all-model session deltas, including built-in helpers. It can propose a bounded owner-approved trial from comparable original assignments with enough evidence.
 
 ## 1.0.29 — 2026-11-26
 
