@@ -109,7 +109,8 @@ PROJECT_KEYS += ("AGENT_HUB_SPAWN_MCP",)
 # Commit provenance (bin/provenance.py): a repository whose git must not see the hooks shim turns it off for its agents.
 PROJECT_KEYS += ("AGENT_HUB_PROVENANCE",)
 BOOL_KEYS += ("AGENT_HUB_PROVENANCE",)
-HUB_WIDE_KEYS += ("AGENT_HUB_REASON_MODELS", "AGENT_HUB_REASON_POLICY", "AGENT_HUB_RESUME_MAX_CTX")
+HUB_WIDE_KEYS += ("AGENT_HUB_REASON_MODELS", "AGENT_HUB_REASON_POLICY", "AGENT_HUB_RESUME_MAX_CTX",
+                  "AGENT_HUB_MODEL_PINS")
 # The scan guard (hooks/scan_guard.py) protects the machine's owner from macOS privacy prompts: a cloned repository must
 # not switch it off, so it is the hub home's (and the environment's) to set.
 HUB_WIDE_KEYS += ("AGENT_HUB_SCAN_GUARD", "AGENT_HUB_SCAN_ESCAPE")
@@ -133,7 +134,7 @@ BOOL_KEYS += ("AGENT_HUB_WATCHDOG", "AGENT_HUB_WATCHDOG_NIGHT_QUEUE", "AGENT_HUB
 # setting_json() parses it (the environment variable holds the same JSON text).
 JSON_KEYS = ("AGENT_HUB_CONTEXT_BLOCK_TOOLS", "AGENT_HUB_DELEGATION_LEVELS", "AGENT_HUB_DELEGATION_RULES",
              "AGENT_HUB_EFFORT_RULES", "AGENT_HUB_CI_STATUS_DENY", "AGENT_HUB_CI_STATUS_ALLOW", "AGENT_HUB_REVIEWERS")
-JSON_KEYS += ("AGENT_HUB_CODEX_MODEL_MAP", "AGENT_HUB_EFFORT_DEFAULTS", "AGENT_HUB_REASON_MODELS",
+JSON_KEYS += ("AGENT_HUB_CODEX_MODEL_MAP", "AGENT_HUB_EFFORT_DEFAULTS", "AGENT_HUB_REASON_MODELS", "AGENT_HUB_MODEL_PINS",
               "AGENT_HUB_NOTIFY_CMD")
 # Classes of action a standing permission covers only when it names them (bin/ask; {"class": ["stem", …]}). Hub home
 # only: a cloned repository must not loosen what needs the owner's explicit word.
@@ -2149,6 +2150,27 @@ def other_stage_tag(target: str, tag: Optional[str] = None, unique: bool = True)
         return None
     hits = [(n, t) for n in names for t in [registered_tag(n)] if t and (tag is None or t == tag)]
     return hits[0] if len(hits) == 1 or (hits and not unique) else None
+
+
+def retired_hub_tag() -> Optional[tuple]:
+    """(stage, tag) of this session's latest retired hub registration (its stage closed, or a successor took over),
+    else None: such a session still signs as that hub, never as the owner."""
+    sid, host = session_id(), os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "").strip()
+    if not sid:
+        return None
+    hits = []
+    try:
+        names = sorted(d.name for d in root().iterdir() if (d / "roles.json").is_file())
+    except OSError:
+        return None
+    for name in names:
+        try:
+            retired = roles_load(name).get("retired") or []
+        except (OSError, ValueError, Failure, UsageError):
+            continue
+        hits += [(str(r.get("retired_at") or ""), name, r["tag"]) for r in retired
+                 if r.get("role") == "hub" and r.get("tag") and session_matches(r, sid, host)]
+    return max(hits)[1:] if hits else None
 
 
 def own_stage(tag: Optional[str]) -> Optional[str]:

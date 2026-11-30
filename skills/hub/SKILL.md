@@ -5,8 +5,7 @@ description: Tools and recommended rules for a stage hub — the one interactive
 
 # Stage hub: tools and recommended rules
 
-The core: what a hub needs from its first minute. Situational procedures sit in `references/` beside this file, moved
-whole; read one when its situation comes up. **A Codex hub reads `codex-hub.md` and `autopilot.md` at start.**
+Read situational procedures in `references/` when their trigger applies. **A Codex hub reads `codex-hub.md` and `autopilot.md` at start.**
 
 - `references/stage-lifecycle.md` — *Starting a stage*, *Taking over a shift*, leaving, *Closing a stage*, the shared-file table, the watchdog.
 - `references/autopilot.md` — *Autopilot* (`AGENT_HUB_AUTO_HANDOFF=on`, automatic successors, Codex Desktop native launch).
@@ -63,30 +62,31 @@ When the stage's work is finished and the owner has no more tasks for it, run `r
 ## Waiting
 
 Waiting is **one** `jwait`, using the shell harness rather than a polling loop.
-- **Claude Code:** the digest's `jwait … --stream` as the command of **one** `Monitor` with `timeout_ms: 1800000`. Each
-  batch arrives as an event that already carries the lines: handle it, do not read an output file, do not re-arm.
-  Every `jwait` that ends prints a last line `NEXT WAIT: …`: arm exactly that, nothing else. While an agent or an
-  `await` of the stage runs it is a Monitor stream; when nothing runs it is ONE Bash `run_in_background` long wait
-  (hours), or on a `claude --bg` hub *dormant*: end the turn with no waiter, the watchdog resumes you on a line.
+- **Claude Code:** run the digest's `jwait … --stream` in one `Monitor` with `timeout_ms: 1800000`. Handle its
+  events directly, without reading a file or re-arming. When it ends, arm exactly its `NEXT WAIT: …`.
+  Use Monitor while an agent or `await` runs. When idle, use one long Bash `run_in_background` wait (hours).
+  A `claude --bg` hub goes *dormant* without a waiter. The watchdog resumes it on a line.
 - **Codex:** `references/codex-hub.md` (*Waiting on a Codex hub*).
 
 A stopped `jwait` loses no lines once its caller has run before: the next one delivers them.
 - `jwait --journal --tag hub-<N> --tag hub --hub-events --stream` — lines addressed to the hub, agents' status lines
   and script questions echoed into the journal; your own lines (your tag and its sub-tags `hub-<N>/…`) do not wake
-  you. Copy it from the digest. Another stage's hub (`tell`) and `[pace]` do not wake you unless they ask for it
-  (QUESTION, URGENT, a status word): their lines come with the next batch under `HELD`. Never add a `--match` that
-  wakes on another hub's signature; a reply that cannot wait goes `tell --urgent`. With `--caller <session id>` instead of the hub's tag, add `--exclude-tag hub-<N>`.
+  you. Copy from the digest. Other hubs (`tell`) and `[pace]` wake you only for QUESTION, URGENT or a status word.
+  Their other lines arrive under `HELD`. Never `--match` another hub's signature. Use `tell --urgent` for urgent
+  replies. If using `--caller <session id>` for the hub, add `--exclude-tag hub-<N>`.
 - `jwait --file <script output> --match 'AWAITING ANSWER'` — a script's question; one asked before `jwait` started is
   delivered too.
-- `jwait --until 20:23 --note "check the nightly import"` — an alarm; exit 3 and a line `ALARM …`.
+- `jwait --until 20:23 --note "…"` — an alarm (exit 3, `ALARM …`) that dies with the hub; to wake a dead hub:
+  `await --at 20:23 --label L` (`references/launch-and-executors.md`).
 - Sources and filters combine in one command.
 
-A CI, merge or lock wait is never a background Bash of the hub itself: run `await --ok MERGED --label "MR !N" --on
-2=TIMEOUT -- <the repo's wait command>` (santinel: `python -m scripts.ci_wait --mr N`; `bin/await`, a foreground call
-that returns at once; if `command -v await` finds nothing, an executor does the wait). Silent while it runs,
-it journals one line `@hub MERGED|DONE|FAILED|TIMEOUT|<--on word> … <link>` when it ends: that is the wake, and
-FAILED/TIMEOUT/CONFLICT are decisions, not retries; a superseded wait you `kill` journals CANCELLED, no wake. An
-executor that waits on CI uses the same `await`.
+A CI, merge or lock wait is never a background Bash of the hub itself. Run
+`await --ok PASSED --label "MR !N" --on 2=TIMEOUT --outcome-task "$TASK_ID" --ci-item "$ITEM_URL" -- <wait command>`.
+For CI, use the executor's `task_id` from `meta.json` (`$AGENT_TASK_ID` in its session). Omit both when the
+executor has no `task_id` or for merge/lock waits. `bin/await` returns at once in the foreground. If absent from
+PATH, an executor waits. It stays silent until one journal line `@hub PASSED|DONE|FAILED|TIMEOUT|<--on word> … <link>`
+wakes the hub. FAILED/TIMEOUT/CONFLICT are decisions, not retries. Killing a superseded waiter journals CANCELLED
+with no wake. Executors use the same `await`, with `--wait` when headless.
 
 A message starting `[agent-hub watchdog]` or `[delamain watchdog]` means the watchdog woke you: run the digest `jwait`
 with its `--since HH:MM`, handle what it shows, follow its NEXT WAIT. Going quiet on purpose: `watchdog quiet`
@@ -169,23 +169,24 @@ More: `references/launch-and-executors.md`.
 - Before each launch, use [limit-pace advice](../../docs/reference.md#limit-pace) for its engine, model and effort;
   keep engine locks (ask about this launch only; default: run locked engine), and keep ready work moving.
 - Work that pushes or waits is a headless agent:
-  `agent spawn --role R --cwd DIR [--model MODEL] [--effort high] --brief FILE [--worktree [BRANCH]]`;
+  `agent spawn --role R --cwd DIR --task-class CLASS --task-kind executor --change-class code [--model MODEL] [--effort high] --brief FILE [--worktree [BRANCH]]`;
   the role says what the work is (`mainmerge-fix`, never `wp23`). It survives the hub's handoff and any hub can talk to it. Its tag is `hub-<N>-<role>` (a sub-tag `hub-<N>/…` is
   filtered out of your own `jwait`). An abnormal end leaves `EXIT <role>: …` in the journal, a normal one without a
   status word `ENDED <role>: …` (`REVIEWED …` for a review role).
 - `agent status [R]`; `agent send R "…"` — into its inbox, or resumes the session if the process is gone; `agent stop R`.
   An agent's question arrives as `@hub QUESTION …`; answer with `agent send`.
+- Every spawn passes `--task-class` from the brief: [taxonomy and auto outcomes](../../docs/reference.md#task-outcomes).
 - Executors may use sub-agents too: digests, bounded worktree changes.
 - Why is code here: `hub why <sha|file:line>` — its agent run, brief, report, journal.
-- Every agent that writes code gets `--worktree [BRANCH]` (two agents in one checkout overwrite each other's files);
+- Code writers get `--worktree [BRANCH]` (a shared checkout risks overwrites);
   at handoff `agent worktrees --prune --dry-run`, then `--prune` (finished only); stop background processes the project started.
 - Model and effort per agent: Claude aliases `opus|sonnet|haiku|fable`, `--effort` on every alias; for a Codex model
   check the selected CLI first (`references/codex-hub.md`). `AGENT_HUB_PERMISSION_MODE=bypassPermissions` is the
   headless default.
 - A Claude executor starts with no MCP servers; launch with `--mcp inherit` or `--mcp FILE` only when its task needs
   one (`references/launch-and-executors.md`).
-- A brief follows `<plugin-root>/templates/brief-executor-template.md`; the hub fills "Owner decisions — do not
-  reopen" from `ask search <topic words>`, and checks that section when an executor's result disagrees with a record.
+- Use `<plugin-root>/templates/brief-executor-template.md`; fill "Owner decisions — do not reopen" from `ask search`,
+  and check it when a result disagrees with a record.
 
 Reviews, locks, project configuration (`<repo>/.agent-hub/`), the night queue, `agent-top`, base branches and model
 maps: `references/launch-and-executors.md`.

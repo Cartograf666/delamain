@@ -33,6 +33,9 @@ export CLAUDE_CONFIG_DIR=$R/claude-home CLAUDE_SESSIONS_DIR=$R/desktop
 export CLAUDE_BIN=$T/fake_claude_wd.py FAKE_WD_ROWS=$R/rows.json FAKE_WD_LOG=$R/claude.log
 export AGENT_HUB_WATCHDOG=on
 unset AGENT_HUB_NOTIFY_CMD AGENT_HUB_WATCHDOG_REAP AGENT_HUB_WATCHDOG_WAKE_AFTER FAKE_WD_AGENTS FAKE_WD_STOP FAKE_WD_ON_AGENTS FAKE_WD_ON_STOP
+# R7 only: the stall rule (t_watchdog_stall.sh) would notify for this file's long-silent fixture hubs by day; a night that
+# covers the whole day keeps it off, whatever the hour the suite runs at
+export AGENT_HUB_NIGHT=00:00-23:59
 # the tick's clock runs OFFSET minutes ahead of the real one: the real processes of the rows (started when the test did) are
 # then OFFSET minutes old, and the transcripts and journals are dated from that clock
 at_offset(){ python3 -c 'import datetime as d,sys; print((d.datetime.now(d.timezone.utc) + d.timedelta(minutes=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%S"))' "$1"; }
@@ -357,6 +360,12 @@ rows "$X|||idle|working"; tick "idle/working, a request after the end"; stopped 
 X=$(sid e00000f9); retire_hub a "$X" hub-78; quiet_for "$X" 150
 tail_add "$X" "$END" '{"type": "user", "timestamp": "2000-01-01T00:00:00.000Z", "message": {"role": "user", "content": "late"}}'
 rows "$X|||idle|working"; tick "idle/working, an older entry after the end"; stopped "…not with an entry dated before the finished turn written after it (a clock step)" ""
+# retired phase-e 56da4042 (06.11–08.11, 1.0.26): the CLI writes entries out of order inside a turn (an `api-request`
+# stamped after the `user` entry below it); after the finished turn only bookkeeping, and the file touched a minute ago
+X=$(sid e00000fb); retire_hub a "$X" hub-80; quiet_for "$X" 150
+tail_add "$X" '{"type": "api-request", "timestamp": "{T}"}' '{"type": "user", "timestamp": "2000-01-01T00:00:00.000Z", "message": {"role": "user", "content": "queued"}}' "$END" '{"type": "bridge-session", "x": 1}' '{"type": "cost-state", "x": 1}'
+FX age "$CLAUDE_CONFIG_DIR/projects/p/$X.jsonl" 1
+rows "$X|||idle|working"; tick "idle/working, entries out of order inside the turn"; stopped "…an entry older than the one above it inside the last turn, the turn ended, bookkeeping since: stopped" "stop e00000fb "
 X=$(sid e00000f2); retire_hub a "$X" hub-71; quiet_for "$X" 150; tail_add "$X" "$END"
 spawn python3 -c 'import subprocess, time; subprocess.Popen(["sh", "-c", "sleep 3001; true"]); time.sleep(3000)'; ROWPID=$SPAWNED; sleep 1
 rows "$X|||idle|working"; tick "idle/working with a shell child, quiet 150 min"; stopped "…not with a command in flight (a shell child), however quiet" ""

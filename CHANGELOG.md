@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-## 1.1.0 — 2026-11-06
+## 1.1.0 — 2026-11-30
 
-- **Work in a district glows from inside.** A project with working agents lights its own territory, more with each level (1, 2, 3 and more agents): 35/60/85 % of its dark windows warm-lit with a few slow flickers, soft light from below on its own walls and soft roof lines, large haze over its land, roof twinkles, rising light motes and short streaks along its own streets; the glow breathes slowly. The ground ring is gone. Reduced motion shows the same strength, steady. Empty, unseated or closed projects show nothing.
+- **Work in a district lights it from the main tower outwards.** A project with working agents gets more light with each level (1, 2, 3 and more agents), nearest the tower first: the scene's windows give way to a full grid over its facades, 14/32/58 % lit, warm and neon, each with its own soft halo; scattered lights of their own colours along its roads; both trade places now and then; a soft pool of light around the tower grows with the level; roof twinkles, rising light motes and short streaks along its own streets; the glow breathes slowly. The ground ring is gone. Reduced motion shows the same strength, steady. Empty, unseated or closed projects show nothing.
 
 - **Territory growth as a gradual recolouring.** Plots that changed owner since the previous day cross-fade from the old owner's tint to the new one over about 25 s, plot by plot from the border inward, instead of a wave; reduced motion switches at once. The test panel's «Район растёт» replays it on built border plots and «Сброс всего» undoes it.
 
@@ -48,6 +48,162 @@
   twelve ordinary building cutouts and static blue/green/owner keys. Cached ground/grid, amber lane guides,
   depth-sorted buildings, fixed graph trajectories and bounded haze form the prototype. The default rendering
   and Swift saver remain unchanged. Per-district workers drive CORE load; missing data uses stable lot hashes.
+
+- **A self-playing tour of the city.** `/?map=1&live=1&follow=0&demo=celebration&tour=1` plays every event in turn, in a loop: fireworks, taxis, the owner's question, captures, growth, closure and work levels. The camera flies between scenes and follows the cab on a delivery; a timeline bar, its arrows, `←`/`→` or its list picks a scene; virtual cabs show in the roster, where a click follows one. Nothing reaches the journal.
+
+- **A taxi flies one arc.** It climbs and comes down along its route instead of rising, cruising, stopping over the pad and sinking: a landing no longer hangs for 4-8 s. The arc keeps clear of the buildings under it; where a taller neighbour stands at the pad it falls back to a short vertical approach. A taxi leans into turns and swings round to a new side, and its cargo turns with it. The landing effect is half as strong and smaller. Taxis are 1.65x larger: in flight each has a stronger trail, a halo and an outline in its sprite's own colour, and parked it sits in a slow ring on its pad.
+
+- **A question or blocker stands on its hub's sign,** in the tower's colour, with thick lines and a minimum size from afar; other signs keep off its place.
+
+## 1.0.30 — 2026-11-30
+
+- Bind an `await` to a task and a pull or merge request to record first-attempt CI evidence from GitHub
+  or GitLab. A retry cannot erase a known first failure. CI without a configured policy records the inferred
+  check set. Provider gaps remain unknown and leave the wait verdict intact.
+- `retro measure` freezes task evidence and reports outcomes by difficulty, kind, change class, engine, model and
+  effort. Claude token totals use all-model session deltas, including built-in helpers. It can propose a bounded owner-approved trial from comparable original assignments with enough evidence.
+
+## 1.0.29 — 2026-11-26
+
+- **Codex model families follow the CLI catalog.** Use `luna`, `terra`, `sol` or `astra` in spawns,
+  defaults, aliases and reviewers to pick the newest listed version of that family. Spawn records the requested
+  alias and resolved ID. Full IDs stay pinned and warn when a newer version is listed, unless acknowledged in
+  `AGENT_HUB_MODEL_PINS`. Start and takeover digests also warn about stale pins and catalogs older than seven days.
+  Detached successors inherit the requested family, and thread resumes warn when their recorded model is stale.
+  The built-in reviewer falls back to Claude with a reason when Codex or a listed Astra is unavailable.
+- Capture per-task outcomes with stable UUIDs, explicit difficulty/kind/change class and append-only run evidence
+  across spawn, resume, exit and kill recovery. Capture expected review/CI applicability, canonical worktree repository
+  identity and helper-accounting links; artifacts can attach after closure without reclosing. Terminal evidence projects automatic closure; only `agent outcome` writes explicit hub closure overrides;
+  BLOCKED/QUESTION and usage limits remain open. Claude invocation usage/session cost deltas and Codex cumulative
+  usage deltas retain nullable counters and engine-specific turn units (Codex cost stays unknown). Reviewer start
+  lines link author tasks and structured `REVIEW_OUTCOME` findings; hub adjudication is optional. CI first-attempt
+  evidence and retro model comparisons remain planned for the second implementation PR.
+- Preserve reported completion when a run loses its exit wrapper, and record a single journal EXIT for a resume
+  that fails before init. Codex reviewer launch lines carry the target checkout, and hub corrections can address
+  linked review findings on the reviewer's task.
+
+## 1.0.28 — 2026-11-22
+
+- **Reproducible hub retrospectives.** `retro plan` prepares a window and bounded reader/lessons/efficiency/
+  verification briefs; `retro measure` writes source-linked quantitative and A–D delivery scorecards, CSVs and
+  flat metrics for comparison with the previous audit. The `retro` skill ties evidence extraction, classification,
+  independent verification and the next `CHECK-NEXT.md` together. Audited homes stay read-only; missing data
+  stays unknown, and local forge exports are optional without network calls. Registered headless hubs have a
+  single dollar source, retaining a larger transcript estimate after a resume. Forge joins compare complete
+  project paths, and explicit review references take precedence over numeric reviewer tags. Inferred executor
+  endings and ambiguous owner-message copies remain reviewable.
+- **A run the usage limit stopped says LIMIT and when it resets.** In one 5-hour-limit window 24 agents ended as
+  `EXIT <role>: success, error …` with "hit your limit" only inside the quoted text, so the hub could not tell a limit
+  from a failure or plan the resume. The exit line is now `EXIT <role>: LIMIT, resets 6:20pm (Europe/Moscow); code 1, …`
+  (`LIMIT, reset unknown` without a time) for Claude's limit result and Codex's "usage limit" failed turn; `EXIT` stays
+  the first word, so wake patterns are unchanged.
+- **The watchdog wakes a stalled hub once.** A hub that finished a step and launched nothing was woken by nobody: 18
+  stalls of 1.5 h or more in the week to 21.11 (321 h), 10 of them pushed by the owner by hand. Now, by day (outside
+  `AGENT_HUB_NIGHT`), a hub silent over 2 h while nothing of its stage runs (no agent, `await`, waiter or alarm of its
+  session on any stage, grilling, blocking owner question or `watchdog quiet`; a dead turn is not a stall) is woken once
+  per stall episode (until work of the stage runs again) with
+  `nothing runs in <stage>: continue the plan, or watchdog quiet --reason …, or roles retire hub`; a hub that cannot be woken (Desktop, a terminal or
+  unconfirmed Codex host) gets one `nothing runs` notification instead; the hub's own headless run rewritten by that wake is no work. A pure `jwait --until/--for` alarm now marks itself (`<caller>.alarm.json`) so
+  the stall rule sees it; R3 ignores that file. A dormant `claude --bg` hub is nudged once before the dormant stop.
+- **The watchdog stops waking a hub into a wall and stops repeating itself to the owner's phone.** 08–21.11: ~190
+  wakes into dead turns and ~170 `wake failed` notifications (core-d hub-35: 14 wakes and 14 notifications on one line
+  during an account verification block). Now a hub whose last turn hit the usage limit is not woken, nor the owner
+  notified, before the reset its error names ("resets 6:20pm (Europe/Moscow)") plus 5 min; an account error
+  (`verification_required`, `authentication_failed`, `oauth_org_not_allowed`) is never woken and the owner gets one
+  `account blocked` per episode. `wake failed` reaches the owner once per episode (the journal and the log keep every
+  attempt). A hub that cannot be woken (Desktop) is notified on the first attempt, then only when more lines wait and at
+  most every 4 h (test-speedup hub-1: 20 hourly notifications in a night). "jwait does not match" counts only lines at
+  least 3 min old: all 84 such messages were lines still inside the live waiter's settle.
+- **Lessons: verdicts are counted as hubs write them, no heading-only rule is promoted, and a stuck promotion reaches
+  the journal.** The 2026-11-21 audit found > 30 verdicts the parser missed: the word right after the dash
+  (`hub-5, 2026-11-11 — helped: …`), the shift right after it (`helped — hub-49 05.11: …`, all such lines counted as
+  one shift), and every lesson after the first on a multi-lesson line (`L-MC-018 helped (…). L-MC-019 helped …`); a
+  `hurt by vagueness` after the dash never retired its lesson. All are read now (`hurt when skipped`, like `ignored`,
+  still counts for nothing). 8 of 22 promoted lines were a heading without the instruction, because merge-coord and
+  phase-e write `Правило:` / `- Rule:` instead of `- lesson:`: those are read as the rule, and an entry with no rule
+  line is not promoted (the takeover names it). A promotion left waiting — no rule text, or the line does not fit —
+  is journaled as one `@hub lessons need action` line at each takeover (13 digest warnings in two stages had
+  no reaction), and the `## Promoted lessons` cap is 4 KiB instead of 2 KiB (core-d and dolya filled 2 KiB at their
+  first promotion).
+- **An automatic handoff never starts a headless hub the owner cannot see.** On 21.11 `claude --bg` refused and
+  `hub succeed` fell back to a headless `agent spawn` hub that was not listed in Claude Desktop or Remote Control; the
+  owner, on Remote Control, could not find or reach it (Q-AUDIT-010; the same was decided in Q-AUDIT-002). Now, when the
+  background successor cannot start, and on `--fallback` when it did not take over (it is stopped, history kept), the
+  predecessor stays the hub, journals one `BLOCKED auto-handoff: @owner …` line with the reason and the exact command to
+  retry, notifies the owner once through the watchdog's channels (`delamain: <stage> — handoff blocked`) and exits 1.
+  A headless successor starts only with `--headless` or as the Codex engine's detached successor. The reason is the
+  CLI's own message, and a refused folder is the one the CLI names: the 21.11 refusal was «Added folder not trusted:
+  <hub home>» (the `--add-dir` folder), reported then as the project repository being untrusted.
+- **`await --at HH:MM|ISO --label L`: an alarm that outlives the hub.** `jwait --until` is a process of the hub session
+  and dies with it, so a merge window (05:00) was missed twice by a dead hub and a stage built its own detached alarm
+  script whose line the watchdog did not treat as a prompt. Now the existing `await` supervisor, started without a
+  COMMAND, sleeps to the time (jwait's own deadline parser) and journals `@hub ALARM L`, signed `<tag>-await` like every
+  await line: the watchdog wakes a dead hub at its next tick. A killed alarm journals CANCELLED and wakes nobody; `--at`
+  with a COMMAND, `--ok/--on/--link/--timeout`, no `--label`, or a past ISO time is refused. The time left is measured
+  by timestamps, so a DST change or the repeated hour neither refuses a future alarm nor cuts its supervisor's limit
+  short. An alarm does not survive a reboot and does not fire while the machine sleeps (after waking it fires late).
+  `jwait --until` stays for a hub that is alive anyway.
+
+## 1.0.27 — 2026-11-08
+
+- **A lesson that reaches the helped threshold is promoted by `hub takeover`, not listed and forgotten.** A week after
+  1.0.25 none of 42 lessons in two stages was promoted although nine passed the rule (helped from 2 shifts, no hurt):
+  the digest line naming them was read and dropped. Now each takeover writes every promotable lesson as one line of
+  `## Promoted lessons` in the stage's `hub-rules.md` (cue, the whole lesson, source id), marks the entry
+  `promoted: hub-rules.md DATE hub-N (hub takeover)` and names the ids in its journal start line (owner decision: the
+  hub promotes itself, no question to the owner). A lesson is never cut: one whose line would take the section over
+  the 2 KiB cap stays promotable and the takeover asks to shorten it. Both files are written only while they still
+  match what the plan was made from (one new plan after a change, nothing after a second), and the takeover takes back
+  its own rule line (`, auto)`) of a lesson that has since got a `hurt`. `--dry-run` only plans it.
+
+- **`await` stops giving false verdicts.** The CI-wait recipe said `--ok MERGED`, so a green pipeline was journaled as
+  `MERGED MR !N` hours before the merge (dbt-elt 02.11); every recipe and help text now says `--ok PASSED`, and MERGED is
+  left for a wait on the merge itself. The line's link is the last CI URL of the output (a GitLab pipeline, job or merge
+  request, a GitHub run, check run or pull request), else none: FAILED lines no longer link sqlalche.me or docs.gitlab.com from an
+  error message. A `--tag` that names the caller's own tag is signed `<tag>-await` like the default, so the hub's own
+  jwait no longer drops the line (core-d 05.11: three FAILED lines seen two hours late). A TIMEOUT after 0 s was a bad
+  command line (an empty `--pipeline` value, argparse's exit 2 under the recipe's `--on 2=TIMEOUT`): the help says so.
+- **The watchdog wakes a hub at the next tick for a line that needs it, once per line, and stops a retired hub it
+  reported for days.** In the week to 07.11 lines waited 15–49 min for a watchdog wake; the same line woke a hub twice
+  (dolya 05.11 16:32 and 16:52); retired phase-e #9 ran 2 days after its successor took over. Now a waiting line with
+  a status word, an `await` verdict (`PASSED` or any `--ok` word), `FAILED`/`TIMEOUT`/`CONFLICT`/`URGENT` or the owner's
+  tag wakes an idle hub at the next tick (other lines keep the 15/30 min thresholds); a wake quotes its lines and they
+  never wake the hub again once it has acted after the wake. The hub's silence and R7's quiet time no longer count the
+  CLI's touches of an idle transcript (the 49 min: a line of 05:55 woke the hub at 06:44), and R7 reads a transcript
+  whose entries are out of order (an `api-request` stamped after the entry below it, in nearly every turn) instead of
+  treating it as unknown and reporting the hub "idle/working" every day.
+
+- **agent-top shows owner questions on a freshly booted machine; `t_agent_top` is green on CI again.** The question
+  reader's first refresh waited until `time.monotonic()` passed its 20 s TTL from 0, and that clock counts from boot:
+  on a CI VM younger than 20 s (`--json` ran 6 s into the job) `questions` came back empty and `questions_ok` false,
+  and the test died on a `KeyError` with no FAIL line. The first refresh now always runs. Every check of
+  `tests/t_agent_top.sh` prints a FAIL line naming itself, and the pty journal-filter checks wait for the filter's mark
+  on the screen instead of reading it before a loaded program redraws (macOS CI).
+
+- **A message to an agent that has just finished resumes it at once; `agent spawn` with no agent says so in the
+  journal; closed hubs no longer sign `[owner]`.** Weekly audit 07.11, § 6 items 6–7.
+  - `agent send` to an agent whose run was winding down (it had said DONE, its process had not exited) queued the
+    message, and nothing delivered it until the hub's next send: 15–33 min in Dolya (03.11, 06.11). The exit wrapper now
+    resumes the agent with a message its run left unread as soon as the run's process is gone (`[inbox] @<role>
+    (session resumed, …, unread replayed: N)`). Only a read of `inbox.md` counts as reading it: a final DONE no longer
+    does (it closes the task the run had, often reported before the message came; also in agent-top). `agent stop`
+    marks the agent `stopping` under its lock before the kill, so such a replay cannot restart a stopped agent. The
+    replay decides under the agent's lock once the run's process is gone (a message queued in the last moments is not
+    missed); a replay whose resume fails before init is not retried: the message stays queued and the hub gets
+    `EXIT <role>: its unread message could not be replayed and stays queued — <why>`.
+  - A spawn whose CLI gives no init event in its window (Codex stuck on Gatekeeper) or exits first still exits 1, and
+    now also journals `EXIT <role>: spawn failed, no agent is running — …` under the agent's tag, naming a worktree it
+    left, so a spawn run in the background wakes the hub. Both engines.
+  - `broadcast` from the hub of a stage since closed (its hub registration retired) signs `[<stage>-<hub tag>]`, not
+    `[owner]` (02.11 16:51, four journals).
+  - The end-of-run line no longer says "no status word in the journal" next to a quoted `VERDICT:` or status-word
+    line: it says `finished, outcome in its last answer`.
+  - `agent send R --file F` (or `--brief`) is a usage error instead of the message text "--file F"; `--` before the
+    role still sends such words as text.
+  - `ask close/withdraw/done/show/revoke/default-taken --stage S ID` picks the entry of stage S when several stages share
+    the id, instead of failing "ambiguous"; a new stage whose default prefix another stage uses gets a longer one
+    (`weekly-audit` → `WEEKLYAUDIT` when `AUDIT` is taken, then `WEEKLYAUDIT2`), chosen under a home-wide lock.
+  - Hub reference: work that continues a stack is spawned with `--base <stack branch>`.
 
 ## 1.0.26 — 2026-11-04
 

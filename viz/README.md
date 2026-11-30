@@ -88,10 +88,10 @@ one soft bloom, one glow on the water and a steady soft light on the main tower,
 
 Demo: `/?map=1&live=1&demo=celebration` shows the "Test events" panel that plays local events on click and never
 writes the journal; `&kind=pr|merge|release` repeats one firework by itself, `&panel=0` cycles the three kinds,
-`&panel=1` adds the panel to a live page (`/?map=1&live=1&lang=ru&follow=0&panel=1`). A demo page reloads when the
+`&panel=1` adds the panel to a live page (`/?map=1&live=1&lang=ru&follow=0&panel=1`). `&tour=1` (`assets/gl/tour.js`, needs `follow=0`) plays every event in turn, in a loop, under a timeline bar instead of the panel, following the cab on a delivery: dragging it, its arrows, `←`/`→` or its list picks a scene, since flights and fires are simulation, not a recording, and a scene restarts rather than seeks. A demo page reloads when the
 server restarts. One project selector serves two groups. Fireworks: `PR opened`, `PR merged`, `Release`. Taxis
 (`demo-panel.js` over `runtime.js` `demo`): virtual cabs, two per project made on first use, flagged `demo`, never in
-`/state`, the journal or the hub home; they use the real launch, caps and queue. `Delivery in project` goes to the
+`/state`, the journal or the hub home, listed in the roster and the HUD's count, where a click follows one as it does a real cab; they use the real launch, caps and queue. `Delivery in project` goes to the
 territory's slot farthest from its main tower, `Delivery to owner` to the owner tower, `Delivery to neighbour` to the
 nearest other territory's main tower, `Event → main tower` calls `dispatchEvent(project, 'merge')`; `Patrol` toggles
 their patrol; `Five at once` sends five (three fly under the per-project cap, the owner trip queues first); `Reset`
@@ -113,15 +113,15 @@ absent. `Reset all` clears all of these; real fires, waves and data are kept.
 Fires (`capture-response.js`): each captured plot gets at least three hot spots on its lower floors, drawn as additive
 light from windows onto the street and nearby facades, never on roofs. The glow flickers from incommensurate sines plus
 low-passed noise (about 20 %, nothing large faster than 3 Hz); embers rise from window level under a budget; the plume
-base is warm. Walls and streets in front occlude it, and fire light is looked up once per fire (at most four lookups a
-frame). Reduced motion: steady glow, no embers. Tests: `fire-smoke.test.mjs`, `fire-*-headless.cjs`.
+base is warm. Walls and streets in front occlude it, and fire light is looked up once per light source (each burning wall or
+vacant plot, at most four lookups a frame). Reduced motion: steady glow, no embers. Tests: `fire-smoke.test.mjs`, `fire-*-headless.cjs`.
 
 Taxi landings (`runtime.js`, `lighting.js`): descent cone over the last second, touchdown flash, soft bloom, light column,
 two rings, sparks, and a stronger arrival light on the receiving walls (per-building ceiling, total wall light capped at
 2.5) with a pulse up its windows. Patrol landings are about half as strong; simultaneous effects are capped. Tests:
 `lighting.test.cjs`.
 
-Hub height (`hubs.js`, `growth.js`, `main.js`): an open hub's house scales 1.5x to 2.4x with context (ten steps, capped at
+Hub height (`hubs.js`, `growth.js`, `main.js`): an open hub's house scales 1.5x to 2.4x with context (ten heights, capped at
 0.9 of the owner's tower); everything standing on its roof follows. A new height is accepted at most every 10 s and
 eased over 3 s (instant with reduced motion). Stepped landmarks and ground pads do not scale.
 
@@ -130,16 +130,18 @@ eased over 3 s (instant with reduced motion). Stepped landmarks and ground pads 
 Work without any delivery is shown inside the project's own territory (`district-work.js`): the plots `/city`
 `plotOwners` gives the project plus its main plot. The level counts the project's cabs in `/state` with `working` true
 (0 none: nothing; 1; 2; 3 and more) and the district glows from inside, more with each level, in the project colour
-softened towards white (windows towards warm white): 35/60/85 % of its own dark windows lit (a fixed shuffled order, so
-a higher level keeps the lower one's windows; about 6 % of them flicker slowly), soft light from below on its own walls
-(each at its own depth, so nothing shines through a building in front) with a soft brighter line along each top roof,
-8–12 large soft haze blobs (radius 40–90, kept over its own land) so the district reads as one luminous area from afar,
-6/12/20 roof twinkles, light motes rising from roofs (0.8/1.8/3.2 a second) and short fast streaks along its own streets
-(0.6/1.4/2.6 a second). The whole glow breathes (5 s, ±15 %) and eases in and out over about 1.2 s. Steady, never a burst;
-no ring, no red/orange of its own, no gold. Reduced motion: the same strength at once and steady, without flicker,
-breathing, motes or streaks. A closed, unseated or empty project shows nothing; nothing falls back to a legacy zone. Test
+softened towards white. It lights up from its main tower outwards: the level sets how far and how much. Near the tower the
+scene's windows give way to a full grid over its facades (the scene has fewer dark windows than buildings): 14/32/58 % of it
+lit, nearest the tower first and dimmer towards the edge, mostly warm and some neon, each with its own soft additive halo at
+its wall's depth, so a nearer building covers it. Scattered along its roads are lights of their own colours (magenta, cyan,
+amber, the project's), lit the same way. Windows and road lights trade places now and then, each on its own period of 5-17 s,
+faster with the level. A soft pool of light around the tower grows with the level. With them go 6/12/20 roof twinkles, light
+motes rising from roofs (0.8/1.8/3.2 a second) and short fast streaks along its own streets (0.6/1.4/2.6 a second). The whole
+glow breathes (5 s, ±15 %) and eases in and out over about 1.2 s. Steady, never a burst;
+no ring, no red/orange of its own, no gold. Reduced motion: the same strength at once and steady, without blinking,
+drift, breathing, motes or streaks. A closed, unseated or empty project shows nothing; nothing falls back to a legacy zone. Test
 stand: `live.gpu.districtWork.setDemo(projectId, level)` (0 clears; never the journal or the hub home) and
-`districtWork.stats()`. Tables: `GLOW`, `HAZE`, `MOTE`, `STREAK` in `district-work.js`.
+`districtWork.stats()`. Tables: `GLOW`, `FACADE`, `BLINK`, `TINTS`, `NEON`, `CENTRE`, `MOTE`, `STREAK` in `district-work.js`.
 
 ### Territory growth
 

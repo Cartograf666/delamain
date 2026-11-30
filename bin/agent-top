@@ -90,6 +90,7 @@ from typing import NamedTuple
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import hubcore as hc  # noqa: E402
 import engines  # noqa: E402
+import model_catalog  # noqa: E402
 import codex_rollouts  # noqa: E402
 import codex_limits  # noqa: E402
 import desktop_idle  # noqa: E402
@@ -114,7 +115,6 @@ MENTION_RE = re.compile(r"(?<![\w@])@(\w[\w-]*)")   # an @name in a journal line
 _TYPE_RE = re.compile(rb'^\{\s*"type"\s*:\s*"([\w.]+)"')
 _RESULT_RE = re.compile(rb'"type"\s*:\s*"result"')   # the CLI writes `result` events with "duration_api_ms" first
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-_DONE_RE = re.compile(r"\bDONE\b")
 HOME_SEP = " · "                  # between a stage and its home label while stages come from more than one home
 ASK_LINE_RE = re.compile(r"^(\S+) — open (\d+), overdue (\d+)")
 QUESTION_ID_RE = re.compile(r"^(Q-[A-Za-z0-9]+-\d+)(?=\s|$)")  # the unindented id line of `ask list`; blocks:/asked are indented
@@ -361,7 +361,7 @@ class LogState:
         self.cost_by_sid = {}             # session id -> the last `total_cost_usd`: the CLI reports it cumulative for the whole session
         self.init_sid = ""                # the session of the latest init: the owner of a `result` that names none
         self.running = False              # an init after the last result: a run is (or was) in progress
-        self.inbox_touch, self.done_at = -1, -1
+        self.inbox_touch = -1
         self.truncated = False
         self.rate, self.rate_mtime = None, 0.0
         self.effort = None                # a session transcript records the effort on each assistant line
@@ -518,8 +518,6 @@ class LogState:
                     self.cost_by_sid[str(ev.get("session_id") or self.init_sid)] = cost
                 if isinstance(ev.get("modelUsage"), dict):
                     self.model_usage = ev["modelUsage"]
-                if _DONE_RE.search(str(ev.get("result") or "")):
-                    self.done_at = pos
                 self.pending.clear()
             self.events += 1
             return
@@ -905,7 +903,7 @@ class External:
     _mod = None
 
     def __init__(self):
-        self.data, self.at, self.busy = {}, 0.0, False
+        self.data, self.at, self.busy = {}, None, False   # None, not 0.0: monotonic() counts from boot, under TTL on a fresh VM
         self.ok = False  # True only when the last `ask summary` succeeded: {} then means "no registers", not "ask failed"
         self.thread = None
 
@@ -913,7 +911,7 @@ class External:
         """`stages`: StageRef of the shown stages; the answer is keyed by their ids."""
         """Starts a refresh when the last one is older than TTL; `wait` waits for the one in flight (a snapshot
         starts it early and waits at its end, so the registers are read while the logs are)."""
-        if not self.busy and time.monotonic() - self.at > self.TTL:
+        if not self.busy and (self.at is None or time.monotonic() - self.at > self.TTL):
             self.busy = True
             self.thread = threading.Thread(target=self._fetch, args=(list(stages),), daemon=True)
             self.thread.start()
@@ -1170,16 +1168,17 @@ class Collector:
             state = "dead"
         age = None if event_at is None else max(0, now - event_at)
         unread = [u for u in meta.get("inbox_unread") or []
-                  if isinstance(u, dict) and max(ls.inbox_touch, ls.done_at) < num(u.get("log_offset"))]
+                  if isinstance(u, dict) and ls.inbox_touch < num(u.get("log_offset"))]
         act = ls.action() if alive else None
         role = meta.get("role") or (m.group("role") if m else d.name)
+        model_id = model_catalog.recorded_model(meta, ls.model)
         return {
             "kind": "headless", "parent": None,
             "engine": meta.get("engine") or ls.engine,
             "stage": stage, "role": role, "dir_name": d.name, "tag": meta.get("tag") or role,
             "title": meta.get("title") or "", "model": meta.get("model") or "", "effort": meta.get("effort"),
-            "model_id": meta.get("resolved_model") or ls.model,
-            "ctx_window": ls.ctx_window(meta.get("resolved_model") or ls.model or meta.get("model")),
+            "model_id": model_id,
+            "ctx_window": ls.ctx_window(model_id or meta.get("model")),
             "state": state, "group": {"live": 0, "dead": 1, "error": 1, "done": 2}[state],
             "quiet": bool(alive and age is not None and age > self.stale_s),
             "alive": alive, "pid": meta.get("pid"), "session_id": meta.get("session_id"),
