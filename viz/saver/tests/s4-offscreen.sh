@@ -49,6 +49,18 @@ echo "== HUD over the S1 card"
 if swiftc $flags $frameworks saver/*.swift saver/metal/*.swift saver/tests/s4-hud.swift -o "$tmp/s4-hud" > "$tmp/hud.log" 2>&1; then
   if "$tmp/s4-hud" . "$shots"; then pass "s4-hud"; else fail "s4-hud"; fi
 else fail "compile s4-hud"; tail -20 "$tmp/hud.log"; fi
+# the round-0 HUD: district names drawn at their anchors, ignoring panels and signs; the geometry check must fail
+rm -rf "$tmp/m"; mkdir -p "$tmp/m/shots"; cp -R saver "$tmp/m/saver"
+perl -0pi -e 's/guard let r = labelPosition\(at\.x, at\.y, t\.bounds\.width, t\.bounds\.height, reserved: &reserved, strict: true\) else \{ t\.isHidden = true; continue \}/let r = CGRect(x: at.x - t.bounds.width \/ 2, y: at.y - t.bounds.height, width: t.bounds.width, height: t.bounds.height + 5)/' "$tmp/m/saver/metal/HUD.swift"
+if cmp -s saver/metal/HUD.swift "$tmp/m/saver/metal/HUD.swift"; then fail "mutation=names-anywhere applies to saver/metal/HUD.swift"
+else
+  # shellcheck disable=SC2086
+  if (cd "$tmp/m" && swiftc $flags $frameworks saver/*.swift saver/metal/*.swift saver/tests/s4-hud.swift -o s4-hud) > "$tmp/m.log" 2>&1; then
+    "$tmp/m/s4-hud" . "$tmp/m/shots" > "$tmp/mutation-names.log" 2>&1
+    if grep -q "^FAIL overview: no two" "$tmp/mutation-names.log"; then pass "mutation=names-anywhere is caught: $(grep -m1 '^FAIL overview: no two' "$tmp/mutation-names.log" | cut -c1-160)"
+    else fail "mutation=names-anywhere is caught"; fi
+  else fail "mutation=names-anywhere compiles"; tail -5 "$tmp/m.log"; fi
+fi
 
 echo
 if [ "$fails" -eq 0 ]; then echo "S4 OFFSCREEN: ALL PASS"; else echo "S4 OFFSCREEN: $fails FAILED"; fi

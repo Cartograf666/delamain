@@ -14,4 +14,9 @@ workers under `/tmp/viz-gl2-18`, never the live hub home), after one `event` com
 `tagPrefixes` case), 17 journal lines and 3 window cascades on a 1/60 s frame clock (QUESTION, BLOCKED, failed EXIT,
 answers that clear them, `pace`/`watchdog` lines that must not heat, an unknown stage, `@owner`, `@hub`), and two state
 patches (context growth, an owner question, a worker that leaves, a closed stage, a removed stage, a new backlog stage,
-celebrations). Do not re-record the three files: every parity test reads them.
+celebrations). Round 1 of the review added, still by hand: a `historyPatch` (lines appended to `history.json` on both
+sides before `initialize`: an open QUESTION, a BLOCKED answered later, a `watchdog` line, a failed EXIT, an unparseable
+`at`), a hub `fixture-corner` in the scene's top-left corner with a line that flies the camera there, two `camera`
+events (a hand zoom/pan followed by `clampCam()`, i.e. `clampCamera(true)`), and `phases`: the scenario runs a second
+time with `wallStart` +30 min, so the history has cooled and the tower-window rate is below 1.
+Do not re-record the three files: every parity test reads them.
