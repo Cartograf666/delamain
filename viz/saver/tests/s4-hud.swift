@@ -66,7 +66,7 @@ struct S4HUD {
         rt.attach(renderer)
         renderer.note(visible: true, occlusion: "vis")
         var written: [String] = []
-        renderer.onDumpWritten = { p, _ in written.append(p) }
+        renderer.onDumpWritten = { p, _, _ in written.append(p) }
         check("CityRuntime.makeHUD gives the renderer a LiveHUD", hud != nil)
 
         /// No two visible texts overlap and none is cut by the view's edge.
