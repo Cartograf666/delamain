@@ -4,7 +4,9 @@
 For each PNG name present in both directories: PSNR, mean absolute error, p99 of the absolute error, the share of
 pixels with max(|dR|,|dG|,|dB|) > 16 raw and with a +-1 px shift tolerance (the minimum over 9 shifts), a heatmap
 |d| x 4, and a contact sheet (rows: views; columns: WebGL | Metal | heatmap). Thresholds are fixed by the spec and are
-not options: static >= 38 dB and <= 0.5 %, painter and live >= 32 dB and <= 1 %.
+not options: static >= 38 dB, <= 0.5 %, MAE <= 0.30 and the largest 128 px tile MAE <= 2.5; painter and live >= 32 dB
+and <= 1 %. The two MAE limits of static were added after the S2 review: PSNR and the share missed a 5 % tone shift,
+a weaker glow or reflections and a missing dither (METAL-PORT.md, section 5.3).
 
 Usage: compare.py <ref dir> <metal dir> <out dir> [--kind static|painter|live] [--sheet <png>]
 Exit 0 when every pair passes, 1 when one fails, 2 on missing input.
@@ -17,8 +19,13 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-THRESHOLDS = {"static": (38.0, 0.5), "painter": (32.0, 1.0), "live": (32.0, 1.0)}   # PSNR dB minimum, % pixels > 16 maximum
+THRESHOLDS = {   # psnr_min dB, over16_tol_pct_max % of pixels; mae_max and tile_mae_max (0...255 levels) where set
+    "static": {"psnr_min": 38.0, "over16_tol_pct_max": 0.5, "mae_max": 0.30, "tile_mae_max": 2.5},
+    "painter": {"psnr_min": 32.0, "over16_tol_pct_max": 1.0},
+    "live": {"psnr_min": 32.0, "over16_tol_pct_max": 1.0},
+}
 DELTA = 16
+TILE = 128
 
 
 def load(path):
@@ -40,14 +47,29 @@ def metrics(ref, metal):
         for dx in (0, 1, 2):
             d = np.abs(ref - pad[dy:dy + h, dx:dx + w]).max(axis=2)
             best = d if best is None else np.minimum(best, d)
+    # the mean error per 128 px tile (the last row and column of tiles may be partial): a local error the global MAE dilutes
+    tiles = [float(diff[y:y + TILE, x:x + TILE].mean()) for y in range(0, h, TILE) for x in range(0, w, TILE)]
     return {
         "psnr": round(psnr, 3),
         "mae": round(float(diff.mean()), 4),
+        "tile_mae_max": round(max(tiles), 4),
         "p99": int(np.percentile(peak, 99)),
         "over16_raw_pct": round(float((peak > DELTA).mean() * 100), 4),
         "over16_tol_pct": round(float((best > DELTA).mean() * 100), 4),
         "max": int(peak.max()),
     }, peak
+
+
+def passes(m, t):
+    return (m["psnr"] >= t["psnr_min"] and m["over16_tol_pct"] <= t["over16_tol_pct_max"]
+            and m["mae"] <= t.get("mae_max", float("inf")) and m["tile_mae_max"] <= t.get("tile_mae_max", float("inf")))
+
+
+def limits(t):
+    s = f"PSNR >= {t['psnr_min']} dB, >16 (+-1 px) <= {t['over16_tol_pct_max']} %"
+    if "mae_max" in t: s += f", MAE <= {t['mae_max']}"
+    if "tile_mae_max" in t: s += f", tile MAE <= {t['tile_mae_max']}"
+    return s
 
 
 def heatmap(peak):
@@ -70,7 +92,7 @@ def main():
     ap.add_argument("--kind", default="static", choices=sorted(THRESHOLDS))
     ap.add_argument("--sheet")
     a = ap.parse_args()
-    min_psnr, max_pct = THRESHOLDS[a.kind]
+    t = THRESHOLDS[a.kind]
     names = sorted(n for n in os.listdir(a.ref) if n.endswith(".png") and os.path.exists(os.path.join(a.metal, n)))
     if not names:
         print("no PNG pairs", file=sys.stderr); return 2
@@ -79,13 +101,13 @@ def main():
     for n in names:
         ref, metal = load(os.path.join(a.ref, n)), load(os.path.join(a.metal, n))
         m, peak = metrics(ref, metal)
-        ok = m["psnr"] >= min_psnr and m["over16_tol_pct"] <= max_pct
+        ok = passes(m, t)
         failed += not ok
         heat = heatmap(peak)
         heat.save(os.path.join(a.out, n.replace(".png", "-heat.png")))
-        m.update(name=n, kind=a.kind, pass_=ok, thresholds={"psnr_min": min_psnr, "over16_tol_pct_max": max_pct})
+        m.update(name=n, kind=a.kind, pass_=ok, thresholds=t)
         results.append(m)
-        print(f"{'PASS' if ok else 'FAIL'} {n}: PSNR {m['psnr']:.2f} dB, MAE {m['mae']:.3f}, p99 {m['p99']}, "
+        print(f"{'PASS' if ok else 'FAIL'} {n}: PSNR {m['psnr']:.2f} dB, MAE {m['mae']:.3f}, tile MAE {m['tile_mae_max']:.3f}, p99 {m['p99']}, "
               f">16 raw {m['over16_raw_pct']:.3f} %, >16 +-1px {m['over16_tol_pct']:.3f} %, max {m['max']}")
         rows.append((n, m, ok, Image.fromarray(ref.astype(np.uint8)), Image.fromarray(metal.astype(np.uint8)), heat))
     with open(os.path.join(a.out, "compare.json"), "w") as f:
@@ -94,14 +116,14 @@ def main():
         w = 864; h = round(w * rows[0][3].height / rows[0][3].width); cap = 54
         sheet = Image.new("RGB", (w * 3, (h + cap) * len(rows) + 40), (12, 12, 18))
         d = ImageDraw.Draw(sheet)
-        d.text((8, 8), f"WebGL (Chrome)  |  Metal (metal-frame)  |  |d| x 4, white = d > {DELTA}; {a.kind} thresholds: "
-                       f"PSNR >= {min_psnr} dB, >16 (+-1 px) <= {max_pct} %", fill=(230, 230, 230), font=font(20))
+        d.text((8, 8), f"WebGL (Chrome)  |  Metal (metal-frame)  |  |d| x 4, white = d > {DELTA}; {a.kind}: {limits(t)}", fill=(230, 230, 230), font=font(20))
         for i, (n, m, ok, r, mt, ht) in enumerate(rows):
             y = 40 + i * (h + cap)
             for j, im in enumerate((r, mt, ht)):
                 sheet.paste(im.resize((w, h), Image.LANCZOS), (j * w, y + cap))
             d.text((8, y + 10), f"{n[:-4]}   PSNR {m['psnr']:.2f} dB   >16 raw {m['over16_raw_pct']:.3f} %   "
-                                f">16 +-1px {m['over16_tol_pct']:.3f} %   MAE {m['mae']:.3f}   {'PASS' if ok else 'FAIL'}",
+                                f">16 +-1px {m['over16_tol_pct']:.3f} %   MAE {m['mae']:.3f}   "
+                                f"tile {m['tile_mae_max']:.2f}   {'PASS' if ok else 'FAIL'}",
                    fill=(120, 230, 140) if ok else (255, 110, 110), font=font(22))
         sheet.save(a.sheet)
         print("sheet", a.sheet)

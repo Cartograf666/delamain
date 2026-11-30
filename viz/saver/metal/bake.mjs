@@ -10,8 +10,9 @@ import {ensureVmModules, loadCity, signature} from './stub-webgl.mjs';
 
 ensureVmModules();
 
-export const VERSION = 1;
-export const INPUTS = ['scene.json', 'growth-plots.json', 'live-data.json', 'main.js', 'growth.js', 'vendor/earcut.js'];
+export const VERSION = 1;       // sim.json
+export const BIN_VERSION = 2;   // city.bin; 2: hologram.js joined the input hashes, so the header grew by 32 bytes
+export const INPUTS = ['scene.json', 'growth-plots.json', 'live-data.json', 'main.js', 'growth.js', 'vendor/earcut.js', 'hologram.js'];
 /// Every buffer bake takes, by format signature: which occurrence, and how many buffers of that format main.js makes.
 export const PICK = {
   terrain: {sig: '0:3@0,1:3@12/24', nth: 1, of: 3},          // mesh(): padMesh, terrain, city
@@ -104,7 +105,7 @@ export function writeCityBin(sections, hashes) {
     return e;
   });
   const bin = Buffer.alloc(offset);
-  bin.write('DLMC', 0, 'latin1'); bin.writeUInt32LE(VERSION, 4); bin.writeUInt32LE(names.length, 8); bin.writeUInt32LE(0, 12);
+  bin.write('DLMC', 0, 'latin1'); bin.writeUInt32LE(BIN_VERSION, 4); bin.writeUInt32LE(names.length, 8); bin.writeUInt32LE(0, 12);
   hashes.forEach((h, i) => h.copy(bin, 16 + i * 32));
   entries.forEach((e, i) => {
     const at = header + i * 40;

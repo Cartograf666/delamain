@@ -2,7 +2,8 @@
 // builds, in the frozen format. Reads the file with its own parser (not bake.mjs's writer) and compares every section's
 // bytes with a fresh capture of main.js under stub-webgl.mjs.
 // Usage: node viz/saver/tests/s2-bake-check.mjs [--assets viz/assets/gl] [--dir <dir with city.bin + sim.json>]
-// Without --dir it bakes in memory. Exit 0 when every check passes.
+// Without --dir it bakes in memory. Exit 0 when every check passes; a WARN (the GLSL of main.js or hologram.js moved
+// past the hash in Static.metal's PORTED_FROM header, section 3.7) reports drift without failing the build.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -22,7 +23,7 @@ const FORMAT = {terrain: 24, city: 24, cityLift: 8, roads: 36, reflect: 40, fog:
   winTiming: 12, winLift: 16, ads: 20, adMeta: 8, holo: 8};
 const SIZES = {terrain: 10179936, roads: 8304768, city: 2418048, winInst: 177324, winState0: 101328, winTiming: 75996,
   reflect: 10080, fog: 2112, ads: 1320};
-const INPUTS = ['scene.json', 'growth-plots.json', 'live-data.json', 'main.js', 'growth.js', 'vendor/earcut.js'];
+const INPUTS = ['scene.json', 'growth-plots.json', 'live-data.json', 'main.js', 'growth.js', 'vendor/earcut.js', 'hologram.js'];
 
 let bin, simText;
 const dir = arg('--dir');
@@ -35,9 +36,9 @@ if (dir) {
 
 // ---- parse city.bin ----
 const sections = {};
-check('city.bin header: DLMC, version 1, input hashes', () => {
+check('city.bin header: DLMC, version 2, input hashes', () => {
   assert.equal(bin.toString('latin1', 0, 4), 'DLMC');
-  assert.equal(bin.readUInt32LE(4), 1);
+  assert.equal(bin.readUInt32LE(4), 2);
   INPUTS.forEach((f, i) => assert.equal(bin.toString('hex', 16 + i * 32, 48 + i * 32),
     crypto.createHash('sha256').update(fs.readFileSync(path.join(assets, f))).digest('hex'), `sha256 of ${f}`));
   const n = bin.readUInt32LE(8);
@@ -125,5 +126,22 @@ check('roofFaces give main.js roofDepth', () => {
   }
 });
 
-console.log(`${passes} passed, ${fails} failed; ${triangles?.() ?? '?'} triangles, city.bin ${bin.length} B, sim.json ${simText.length} B`);
+// ---- shader drift (section 3.7): Static.metal carries the sha256 of the GLSL it was ported from ----
+// The GLSL is every template literal of main.js and hologram.js that names a vec type (the shader texts and the shared
+// `transform`), hashed as "<file>\n<literal>\n..." in file order. A mismatch warns: the port is behind, the build still works.
+const glsl = file => (fs.readFileSync(path.join(assets, file), 'utf8').match(/`[^`]*`/g) || []).filter(t => /\bvec[234]\b/.test(t));
+const shaderHash = crypto.createHash('sha256');
+let literals = 0;
+for (const file of ['main.js', 'hologram.js']) { const t = glsl(file); literals += t.length; shaderHash.update(`${file}\n${t.join('\n')}\n`); }
+const shaderNow = shaderHash.digest('hex');
+const portedFrom = fs.readFileSync(path.join(here, '../metal/Static.metal'), 'utf8').match(/PORTED_FROM .* sha256:([0-9a-f]{64})/)?.[1];
+let warnings = 0;
+if (portedFrom === shaderNow) console.log('PASS', `Static.metal is ported from the current GLSL of main.js and hologram.js (${literals} literals)`);
+else {
+  warnings++;
+  console.log('WARN', `Static.metal ${portedFrom ? `is ported from GLSL sha256:${portedFrom}` : 'has no PORTED_FROM header'}; main.js and ` +
+    `hologram.js now hash to sha256:${shaderNow} (${literals} literals). Port the shader change to Static.metal, then update the header.`);
+}
+
+console.log(`${passes} passed, ${fails} failed${warnings ? `, ${warnings} warning` : ''}; ${triangles?.() ?? '?'} triangles, city.bin ${bin.length} B, sim.json ${simText.length} B`);
 process.exit(fails ? 1 : 0);

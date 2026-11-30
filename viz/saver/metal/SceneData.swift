@@ -108,18 +108,18 @@ struct SimPlot: Decodable {
 }
 
 // ---- city.bin ----------------------------------------------------------------------------------------------------------
-/// The section table of city.bin. Header: "DLMC", u32 version, u32 section count, u32 reserved, 6 x 32-byte SHA-256 of
-/// the inputs (CityBin.inputs order); then per section {name[16], offset u64, length u64, stride u32, count u32};
+/// The section table of city.bin. Header: "DLMC", u32 version, u32 section count, u32 reserved, 7 x 32-byte SHA-256 of
+/// the inputs (CityBin.inputs order; version 2 added hologram.js); then per section {name[16], offset u64, length u64, stride u32, count u32};
 /// sections aligned to 16 bytes, little-endian.
 struct CityBin {
-    static let magic = "DLMC", version: UInt32 = 1
-    static let inputs = ["scene.json", "growth-plots.json", "live-data.json", "main.js", "growth.js", "vendor/earcut.js"]
+    static let magic = "DLMC", version: UInt32 = 2
+    static let inputs = ["scene.json", "growth-plots.json", "live-data.json", "main.js", "growth.js", "vendor/earcut.js", "hologram.js"]
     /// name: stride. bake.mjs writes exactly these; a missing section or another stride is a format change.
     static let strides: [String: Int] = [
         "terrain": 24, "city": 24, "cityLift": 8, "roads": 36, "reflect": 40, "fog": 32, "winQuad": 8,
         "winInst": 28, "winState0": 16, "winTiming": 12, "winLift": 16, "ads": 20, "adMeta": 8, "holo": 8,
     ]
-    static let headerBytes = 16 + 32 * 6, entryBytes = 40
+    static let headerBytes = 16 + 32 * inputs.count, entryBytes = 40
 
     struct Section { let offset: Int, length: Int, stride: Int, count: Int }
     let data: Data
