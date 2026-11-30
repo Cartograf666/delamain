@@ -9,31 +9,9 @@
 // PORTED_FROM viz/assets/gl/live.js sha256:f2de5fc37925e06ff87242fca1b3c71e80f8ecd6962f171a5dc3b82fa34b5977 (hubSign)
 // PORTED_FROM viz/assets/gl/runtime.js sha256:8690f6a7d295c7ac532b383c7f47da77276e5edfd8f0d3160e96a29aa6088650 (names)
 // PORTED_FROM viz/assets/map/mapcity.js sha256:254377f38daa6119bd737b3c82cfd3027e50c7476f3801d5e78eee0bf57fa9b5 (labelPosition, drawSign)
-// PORTED_FROM viz/assets/gl/hubs.js sha256:d4fc1471caa8fe32bd2945397b42b67680cdcf36a0bcedf05bf44de574f9fb17 (hubSignal)
-// PORTED_FROM viz/assets/gl/growth.js sha256:b3d0edae592a7ee1aa7665a6612d6c70ac2d57432832332d7018864bab66eab0 (displayColour)
+// hubSignal and displayColour live in Hubs.swift and Growth.swift (S6)
 import AppKit
 import QuartzCore
-
-/// growth.js `displayColour`: the project colour lifted until its luminance reaches 0.26. ponytail: S6's Growth.swift owns
-/// the same function; use it here once it lands.
-func displayColour(_ hex: String) -> RGB {
-    let n = UInt32(hex.dropFirst(), radix: 16) ?? 0xffffff
-    let c = [Double((n >> 16) & 255), Double((n >> 8) & 255), Double(n & 255)]
-    func linear(_ v: Double) -> Double { let v = v / 255; return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-    var t = 0.0
-    while t <= 1 {
-        let out = c.map { ($0 + (255 - $0) * t).rounded(.toNearestOrAwayFromZero) }
-        if linear(out[0]) * 0.2126 + linear(out[1]) * 0.7152 + linear(out[2]) * 0.0722 >= 0.26 { return RGB(Int(out[0]), Int(out[1]), Int(out[2])) }
-        t += 0.025
-    }
-    return RGB(255, 255, 255)
-}
-
-/// hubs.js `hubSignal`: gold once a second while owner questions are open, else the project colour breathing.
-func hubSignal(questions: Int, now: Double, reduced: Bool) -> (gold: Bool, k: Double) {
-    if questions > 0 { return (true, reduced ? 1 : max(0, min(1, 0.5 + 1.4 * sin(now * 2 * .pi / 1000)))) }
-    return (false, reduced ? 0.8 : 0.55 + 0.45 * (0.5 + 0.5 * sin(now * 2 * .pi / 3000)))
-}
 
 /// A plate over the city: a dark box, a frame, a leader line to its anchor, a text that may glow.
 final class PlateLayer {
@@ -277,7 +255,7 @@ final class LiveHUD: HUDProvider {
         let signSize = CGFloat(min(24, 12 * v.z.squareRoot()))
         for t in live.towers {
             guard let lot = t.lot else { continue }
-            if let project = live.hubProject(t), let b = lot.building, let g = live.data.buildings.first(where: { $0.id == b })?.sign {
+            if let project = live.hubProject(t), let b = lot.building, let g = live.signAnchor(building: b) {
                 let ax = (g.x - v.x) * k, ay = (g.y - g.z * 0.45 - v.y) * k
                 // a question or blocker stands on its hub's sign: the place above the plate is reserved, so no other sign takes it
                 let icon: CGFloat = live.alerted(t) ? CGFloat(max(40, 52 * k)) : 0

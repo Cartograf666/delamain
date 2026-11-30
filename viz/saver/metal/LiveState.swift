@@ -10,7 +10,6 @@
 // PORTED_FROM viz/assets/live/model.js sha256:b687aed42248c0c360b7f1b1afb9c6461f43a80e4176e82eaaa2e1720f48d3d5 (CityHeat)
 // PORTED_FROM viz/assets/live/alerts.js sha256:42cd641497c4930fe692a974ff28b953b818db997a37a4426069660c2fd90bad (CityAlerts)
 // PORTED_FROM viz/assets/map/mapcity.js sha256:254377f38daa6119bd737b3c82cfd3027e50c7476f3801d5e78eee0bf57fa9b5 (makeBox centre)
-// PORTED_FROM viz/assets/gl/hubs.js sha256:d4fc1471caa8fe32bd2945397b42b67680cdcf36a0bcedf05bf44de574f9fb17 (hubGeometry: the sign anchor only)
 import Foundation
 
 // ---- static data --------------------------------------------------------------------------------------------------------
@@ -46,8 +45,11 @@ struct LiveStatic {
                     kid: ($0["kid"] as? NSNumber)?.intValue)
         }
         let buildings: [Building] = (scene["buildings"] as? [[String: Any]] ?? []).map { b in
-            let surfaces = (b["surfaces"] as? [[String: Any]] ?? []).map { (kind: $0["kind"] as? String ?? "", points: ($0["points"] as? [Any] ?? []).map(pair)) }
-            return Building(id: Int(num(b["id"])), ground: pair(b["ground"]), sign: hubSign(surfaces))
+            let surfaces = (b["surfaces"] as? [[String: Any]] ?? []).map {
+                GrowthSurface(kind: $0["kind"] as? String ?? "", points: ($0["points"] as? [Any] ?? []).map(pair), layer: num($0["layer"]))
+            }
+            let id = Int(num(b["id"])), ground = pair(b["ground"])
+            return Building(id: id, ground: ground, sign: hubSign(GrowthBuilding(id: id, kind: b["kind"] as? String ?? "", ground: ground, surfaces: surfaces)))
         }
         return LiveStatic(
             names: live["names"] as? [String] ?? [],
@@ -62,21 +64,10 @@ struct LiveStatic {
             buildings: buildings)
     }
 
-    /// hubs.js `hubGeometry` reduced to the sign's anchor: the back corner of the largest roof and the spire's height.
-    /// DEVIATION until S6: the building as scene.json has it, without the hub's growth (growth.point).
-    static func hubSign(_ surfaces: [(kind: String, points: [SIMD2<Double>])]) -> SIMD3<Double>? {
-        let walls = surfaces.filter { $0.kind == "wall" }, roofs = surfaces.filter { $0.kind == "roof" }
-        guard !walls.isEmpty, !roofs.isEmpty else { return nil }
-        let height = walls.map { $0.points.count > 2 ? $0.points[1].y - $0.points[2].y : -.infinity }.max() ?? 0
-        func area(_ q: [SIMD2<Double>]) -> Double {
-            var s = 0.0
-            for i in 0..<q.count { let n = q[(i + 1) % q.count]; s += q[i].x * n.y - n.x * q[i].y }
-            return abs(s) / 2
-        }
-        let roof = roofs.dropFirst().reduce(roofs[0]) { area($1.points) > area($0.points) ? $1 : $0 }
-        guard let first = roof.points.first else { return nil }
-        let back = roof.points.dropFirst().reduce(first) { $1.y < $0.y ? $1 : $0 }
-        return SIMD3(back.x, back.y, min(40, max(30, height * 0.8)))
+    /// hubs.js `hubGeometry` reduced to the sign's anchor: the back corner of the largest roof and the spire's height. This is the
+    /// building as scene.json has it; while a hub stands taller the anchor is `LiveState.signAnchor` (growth.point, S6).
+    static func hubSign(_ b: GrowthBuilding) -> SIMD3<Double>? {
+        hubGeometry(b).map { SIMD3($0.base.x, $0.base.y, $0.spire) }
     }
 
     /// main.js `buildingAt(x, y)`: the building whose ground point is nearest.
@@ -249,6 +240,8 @@ final class LiveState: LiveWorld {
     private(set) var cabMap: [LiveCabEntity] = []
     private(set) var cityData: CityData?
     private(set) var cityProjects: [LiveProject] = []
+    /// S6's lights: the growth-aware geometry of the hubs (`signAnchor`). Set by `HubsModule`; nil in the S4 checks.
+    var hubLights: HubLights?
     private var cityStages: [String: [LiveProject]] = [:]
     private(set) var liveCelebrations: [LiveCelebration] = []
     private(set) var loadCelebrations: Set<String>?
@@ -593,6 +586,13 @@ final class LiveState: LiveWorld {
     func screen(_ x: Double, _ y: Double) -> SIMD2<Double> { camera.screen(x, y) }
     func cameraView() -> CameraView { camera.view() }
     func clampCamera(sync: Bool) { camera.clamp(sync: sync) }
+
+    /// live.js `hubSign`'s `G.base` and `G.spire`: `gpu.hubs.geometry(building)`, the hub as it stands now with its growth;
+    /// the building of scene.json while no `HubsModule` is attached.
+    func signAnchor(building: Int) -> SIMD3<Double>? {
+        if let lights = hubLights { return lights.signAnchor(building) }
+        return data.buildings.first { $0.id == building }?.sign
+    }
 
     /// live.js hubSign `alerted`: an open alert stands on this hub (its stage's hub is `t`).
     func alerted(_ t: LiveTower) -> Bool { book.ordered.contains { $0.src == src && stage($0.stage)?.hub === t } }
