@@ -4,6 +4,20 @@
 // PORTED_FROM viz/assets/gl/live.js sha256:80574c3b4e4fc732122f8d5303924e0d5f4b03ff39f6d66c0a2d4a2f4c36299b
 import Foundation
 
+/// Window data that does not fit together: the saver goes to its fallback instead of trapping on an index.
+enum LiveWindowsError: Error, CustomStringConvertible {
+    case baseTooShort(needed: Int, got: Int)
+    case districtsTooShort(needed: Int, got: Int)
+    case badWindow(index: Int, count: Int)
+    var description: String {
+        switch self {
+        case let .baseTooShort(needed, got): return "window state has \(got) floats, the scene needs \(needed) ((windows + wins + kwins) * 4)"
+        case let .districtsTooShort(needed, got): return "scene.json optional has \(got) districts, live-data wins needs \(needed)"
+        case let .badWindow(index, count): return "live-data wins[\(index)] has \(count) numbers, needs 6"
+        }
+    }
+}
+
 final class LiveWindows {
     struct Pulse { var index: Int; var t: Double; var life: Double; var color: SIMD3<Double> }
     struct TowerWindow { var on: Bool; var color: SIMD3<Double>; var until: Double }
@@ -20,7 +34,12 @@ final class LiveWindows {
     private let rand: () -> Double
 
     /// The tail of live.js `prepare`: `ordinaryWindowRate`, then `towerStates` (three draws each), at `now` on the performance clock.
-    init(base: [Float], offset: Int, wins: [[Double]], kwinCount: Int, districts: [Int], tints: [SIMD3<Double>], now: Double, rand: @escaping () -> Double) {
+    /// Throws before the first `rand()` draw when the arrays are shorter than the indices `update` and `cascade` use.
+    init(base: [Float], offset: Int, wins: [[Double]], kwinCount: Int, districts: [Int], tints: [SIMD3<Double>], now: Double, rand: @escaping () -> Double) throws {
+        let needed = (offset + wins.count + kwinCount) * 4
+        guard offset >= 0, kwinCount >= 0, base.count >= needed else { throw LiveWindowsError.baseTooShort(needed: needed, got: base.count) }
+        guard districts.count >= wins.count else { throw LiveWindowsError.districtsTooShort(needed: wins.count, got: districts.count) }
+        if let i = wins.firstIndex(where: { $0.count < 6 }) { throw LiveWindowsError.badWindow(index: i, count: wins[i].count) }
         self.base = base; self.offset = offset; self.districts = districts; self.tints = tints; self.rand = rand
         state = base
         centres = wins.map { SIMD2(($0[0] + $0[4]) / 2, ($0[1] + $0[5]) / 2) }

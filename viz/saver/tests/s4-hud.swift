@@ -33,7 +33,12 @@ struct S4HUD {
         let live = LiveState(src: "http://fixture", data: data)
         live.perf = { perf }
         live.wall = { wall0 + perf }
-        live.prepare(baseState: [Float](repeating: 0, count: CityCounts.windows * 4), width: 1728, height: 1117)
+        try live.prepare(baseState: [Float](repeating: 0, count: CityCounts.windows * 4), width: 1728, height: 1117)
+        // a window state shorter than the scene (S2's winState0 out of step) is an error, not a trap
+        do {
+            try LiveState(src: "http://fixture", data: data).prepare(baseState: [Float](repeating: 0, count: 8), width: 1728, height: 1117)
+            check("a short window state throws", false, "prepare accepted 8 floats")
+        } catch { check("a short window state throws", "\(error)".contains("window state has 8 floats"), "\(error)") }
         live.applyCity(try fixture("city.json") as CityData)
         var state: State = try fixture("state.json")
         state.stages?[5].hub?.ctx = 175_000; state.stages?[5].questions = 2   // a hub with context and an owner question
@@ -64,6 +69,19 @@ struct S4HUD {
         renderer.onDumpWritten = { p, _ in written.append(p) }
         check("CityRuntime.makeHUD gives the renderer a LiveHUD", hud != nil)
 
+        /// No two visible texts overlap and none is cut by the view's edge.
+        func geometry(_ name: String) {
+            guard let h = hud else { return }
+            let frames = h.textFrames(), view = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+            var problems: [String] = []
+            for f in frames where !view.insetBy(dx: -0.5, dy: -0.5).contains(f.frame) { problems.append("\(f.role) clipped \(f.frame.integral)") }
+            for i in frames.indices { for j in frames.indices where j > i {
+                let a = frames[i].frame.insetBy(dx: 0.5, dy: 0.5), b = frames[j].frame.insetBy(dx: 0.5, dy: 0.5)
+                if a.intersects(b) { problems.append("\(frames[i].role) x \(frames[j].role)") }
+            } }
+            check("\(name): no two of \(frames.count) visible texts overlap, none is clipped by the view", problems.isEmpty, problems.joined(separator: "; "))
+        }
+
         func run(frames: Int, dump: String?) {
             for i in 0..<frames {
                 perf += 1000 / 30
@@ -78,6 +96,7 @@ struct S4HUD {
         // the overview: the camera came back from the two lines' focus
         run(frames: 300, dump: "s4-hud-overview.png")
         let overview = hud?.visibleTexts() ?? [:]
+        geometry("overview")
         // the S1 dump renders the overlay when the GPU has finished, so the next line waits for it
         _ = pump(until: { written.count == 1 })
         let v0 = live.cameraView()
@@ -90,6 +109,7 @@ struct S4HUD {
         live.event(line("fixture-6", "hub", "@limo approved, go ahead", to: [["fixture-6", "limo"]]))
         run(frames: 75, dump: "s4-hud-focus.png")
         let focus = hud?.visibleTexts() ?? [:]
+        geometry("focus")
         _ = pump(until: { written.count == 2 })
         check("both dumps written", written.count == 2, written.joined(separator: ", "))
 
@@ -107,7 +127,10 @@ struct S4HUD {
         let ticker = overview["ticker"] ?? []
         check("ticker: the journal's last lines", ticker.count == 2 && ticker[0].contains("fixture-2") && ticker[0].contains("QUESTION") && ticker[1].contains("BLOCKED"), ticker.joined(separator: " | "))
         let districts = overview["districts"] ?? []
-        check("district names", districts.count == 8 && ["DOCKS", "SPRAWL", "FOUNDRY", "RIVIERA", "WASTES", "BAZAAR", "HEIGHTS", "SMELTER"].allSatisfy(districts.contains), districts.joined(separator: ","))
+        // a name with no free spot beside the panels and signs is left out (HUD.swift worldLabels), at most two here
+        let all8 = ["DOCKS", "SPRAWL", "FOUNDRY", "RIVIERA", "WASTES", "BAZAAR", "HEIGHTS", "SMELTER"]
+        check("district names: at least six, each once, the rest left out for lack of room", districts.count >= 6 && Set(districts).count == districts.count && districts.allSatisfy(all8.contains),
+              districts.joined(separator: ",") + "; left out: " + all8.filter { !districts.contains($0) }.joined(separator: ","))
         let plates = overview["plates"] ?? []
         check("hub signs: every open placed hub on the screen", ["fixture-1", "fixture-3", "fixture-4", "fixture-6"].allSatisfy(plates.contains), plates.joined(separator: ","))
         check("a hub whose anchor is off the screen gets no sign, as labelPosition returns null", !plates.contains("fixture-2"))

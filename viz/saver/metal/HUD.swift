@@ -210,20 +210,22 @@ final class LiveHUD: HUDProvider {
 
     // ---- world labels -------------------------------------------------------------------------------------------------------
     /// mapcity.js `labelPosition`: the anchor, or the nearest spot beside an obstacle; the plate then reserves its rectangle.
-    private func labelPosition(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, reserved: inout [CGRect]) -> CGRect? {
+    /// `strict`: nil instead of a spot that still overlaps something (district names, which may be left out).
+    private func labelPosition(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, reserved: inout [CGRect], strict: Bool = false) -> CGRect? {
         let W = size.width, H = size.height
         if x < -width || x > W + width || y < -30 || y > H + 30 { return nil }
         let all = obstacles + reserved
         var candidates = [CGPoint(x: x, y: y)]
         for r in all { candidates += [CGPoint(x: r.maxX + width / 2 + 8, y: y), CGPoint(x: r.minX - width / 2 - 8, y: y), CGPoint(x: x, y: r.maxY + height + 8), CGPoint(x: x, y: r.minY - 8)] }
-        var best: CGRect?, score = CGFloat.infinity
+        var best: CGRect?, score = CGFloat.infinity, bestOverlap = 0
         for c in candidates {
             let px = min(max(c.x, width / 2 + 8), W - width / 2 - 8), py = min(max(c.y, height + 8), H - 12)
             let rect = CGRect(x: px - width / 2, y: py - height, width: width, height: height + 5)
-            let overlap = CGFloat(all.filter { rect.intersects($0) }.count)
-            let cost = overlap * 1e7 + (px - x) * (px - x) + (py - y) * (py - y)
-            if cost < score { score = cost; best = rect }
+            let overlap = all.filter { rect.intersects($0) }.count
+            let cost = CGFloat(overlap) * 1e7 + (px - x) * (px - x) + (py - y) * (py - y)
+            if cost < score { score = cost; best = rect; bestOverlap = overlap }
         }
+        if strict && bestOverlap > 0 { return nil }
         if let best { reserved.append(best) }
         return best
     }
@@ -271,19 +273,6 @@ final class LiveHUD: HUDProvider {
         }
         if let o = live.ownerPad { plain(Strings.current.owner, anchor: o.p, colour: Pal.gold, alpha: 0.94) }
 
-        // district names: runtime.js names()
-        let nameSize = CGFloat(13 / v.z.squareRoot() * k)
-        for (j, t) in names.enumerated() {
-            let i = j + 1
-            guard i < live.mainPad.count, let p = live.mainPad[i] else { t.isHidden = true; continue }
-            t.isHidden = false
-            t.set(live.data.names[i], nameSize)
-            let c = live.data.tints[i]
-            t.foregroundColor = RGB(Int(c.x), Int(c.y), Int(c.z)).cg(0.42)
-            let at = screen(p.p.x, max(14, p.p.y - 10))
-            t.place(at.x, baseline: at.y, align: 0.5)
-        }
-
         // hubs: the neon sign of an open hub (live.js hubSign), else the plain sign
         let signSize = CGFloat(min(24, 12 * v.z.squareRoot()))
         for t in live.towers {
@@ -303,6 +292,21 @@ final class LiveHUD: HUDProvider {
                 plain(t.label, anchor: lot.pad.p, colour: t.questions > 0 ? Pal.gold : Pal.ink, alpha: t.open == false ? 0.5 : 0.94)
             }
         }
+        // district names: runtime.js names(), after the signs. On the page the canvas lies under the DOM and the names
+        // ignore it; the saver has no pointer to move a panel aside, so a name takes the nearest free spot (as mapcity.js
+        // drawDistrictNames did) or is left out when there is none.
+        let nameSize = CGFloat(13 / v.z.squareRoot() * k)
+        for (j, t) in names.enumerated() {
+            let i = j + 1
+            guard i < live.mainPad.count, let p = live.mainPad[i] else { t.isHidden = true; continue }
+            t.set(live.data.names[i], nameSize)
+            let at = screen(p.p.x, max(14, p.p.y - 10))
+            guard let r = labelPosition(at.x, at.y, t.bounds.width, t.bounds.height, reserved: &reserved, strict: true) else { t.isHidden = true; continue }
+            t.isHidden = false
+            let c = live.data.tints[i]
+            t.foregroundColor = RGB(Int(c.x), Int(c.y), Int(c.z)).cg(0.42)
+            t.place(r.midX, baseline: r.maxY - 5, align: 0.5)
+        }
         for p in plates.dropFirst(used) { p.group.isHidden = true }
     }
 
@@ -312,5 +316,23 @@ final class LiveHUD: HUDProvider {
         return ["brand": [s(brand)], "sub": [sub.text], "mode": [s(mode)], "legend": [s(legend)], "roster": [s(roster)],
                 "ticker": tickerRows.filter { !$0.isHidden }.map(s), "districts": names.filter { !$0.isHidden }.map { $0.text },
                 "plates": plates.filter { !$0.group.isHidden }.map { $0.label.text }]
+    }
+
+    /// For the S4 checks: where each visible text is drawn, in the HUD root's coordinates: the measured text inside a
+    /// panel's layer (alignment applied), a TextL's own frame, a plate's box.
+    func textFrames() -> [(role: String, frame: CGRect)] {
+        func inked(_ l: CATextLayer, rightAligned: Bool) -> CGRect {
+            let f = l.convert(l.bounds, to: root)
+            guard let a = l.string as? NSAttributedString else { return f }
+            let m = a.boundingRect(with: CGSize(width: l.bounds.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading]).size
+            return CGRect(x: rightAligned ? f.maxX - ceil(m.width) : f.minX, y: f.minY, width: ceil(m.width), height: ceil(m.height))
+        }
+        var out: [(String, CGRect)] = [("brand", inked(brand, rightAligned: false)), ("sub", sub.convert(sub.bounds, to: root)),
+                                       ("mode", inked(mode, rightAligned: true)), ("legend", inked(legend, rightAligned: true)),
+                                       ("roster", inked(roster, rightAligned: false))]
+        for (i, t) in tickerRows.enumerated() where !t.isHidden { out.append(("ticker \(i)", inked(t, rightAligned: false))) }
+        for t in names where !t.isHidden { out.append(("district \(t.text)", t.convert(t.bounds, to: root))) }
+        for p in plates where !p.group.isHidden { out.append(("plate \(p.label.text)", p.box.convert(p.box.bounds, to: root))) }
+        return out
     }
 }

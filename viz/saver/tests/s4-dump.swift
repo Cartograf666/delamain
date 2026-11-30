@@ -57,7 +57,7 @@ struct S4Dump {
         recorder.live = live
         live.dispatcher = recorder
 
-        live.prepare(baseState: base, width: viewport[0], height: viewport[1])
+        try live.prepare(baseState: base, width: viewport[0], height: viewport[1])
         live.applyCity(try decode(raw["city"]!) as CityData)
         live.applyState(try decode(raw["state0"]!) as State)
         live.initialize(history: (try decode(raw["history"]!) as History).lines ?? [])

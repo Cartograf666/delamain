@@ -279,7 +279,8 @@ final class LiveState: LiveWorld {
 
     // ---- prepare: live.js GPUCityLive.prepare after createGPUCity ------------------------------------------------------------
     /// `aquarium` runs where the page builds `gpuAquarium` (S5): before the tower windows draw from `rand()`.
-    func prepare(baseState: [Float], width: Double, height: Double, aquarium: (() -> Void)? = nil) {
+    /// Throws `LiveWindowsError` when `baseState` (S2's `winState0`) or the scene's window data are too short.
+    func prepare(baseState: [Float], width: Double, height: Double, aquarium: (() -> Void)? = nil) throws {
         let byD = (0..<data.names.count).map { d in data.pads.filter { $0.district == d } }
         var ownerIndex: Int?
         for (i, p) in data.pads.enumerated() where ownerIndex == nil || p.height > data.pads[ownerIndex!].height { ownerIndex = i }
@@ -299,7 +300,7 @@ final class LiveState: LiveWorld {
             return box(x, y, size, lift: lift, pad: p, padIndex: id, district: data.names[p.district].lowercased())
         }
         ownerLot = ownerIndex.map { lots[$0] }
-        windows = LiveWindows(base: baseState, offset: data.baseWindowCount, wins: data.wins, kwinCount: data.kwinCount,
+        windows = try LiveWindows(base: baseState, offset: data.baseWindowCount, wins: data.wins, kwinCount: data.kwinCount,
                               districts: data.optionalDistricts, tints: data.tints, now: perf(), rand: { [unowned self] in self.rand() })
         camera.fit(width: width, height: height, home: true)
     }
