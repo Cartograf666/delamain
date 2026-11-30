@@ -2,7 +2,7 @@
 // Build: swiftc ... saver/*.swift saver/metal/*.swift saver/tests/s3-scenario.swift -o s3-scenario (see s3-offscreen.sh)
 // Usage:
 //   s3-scenario dump <scenario.json> <out.json>     the soft and sharp streams after the scenario (s3-painter-parity.mjs)
-//   s3-scenario bench [--vertices N] [--runs N]       tessellation time of N vertices (default 210 000) of a mixed frame
+//   s3-scenario bench [--vertices N] [--runs N]       tessellation time of N vertices (default 209 000, the budget is 209 715) of a mixed frame
 //   s3-scenario frame <resources> <scenario.json> <out dir> [--views home,plaza] [--times 1000] [--size 1728x1117] [--dpr 2]
 //       the painter test card over the static city, through StaticScene.encode (the encoder metal-frame and the saver
 //       use) with PainterRenderer as the PainterPass; writes painter-<view>-<T>.png
@@ -141,7 +141,7 @@ enum S3Scenario {
             case "dump" where args.count == 2:
                 try dump(URL(fileURLWithPath: args[0]), to: URL(fileURLWithPath: args[1]))
             case "bench":
-                let target = Int(option("--vertices") ?? "") ?? 210_000, runs = Int(option("--runs") ?? "") ?? 60
+                let target = Int(option("--vertices") ?? "") ?? 209_000, runs = Int(option("--runs") ?? "") ?? 60
                 bench(target: target, runs: runs)
             case "frame":
                 let views = (option("--views") ?? "home,plaza").split(separator: ",").map(String.init)
@@ -184,7 +184,7 @@ enum S3Scenario {
         func frame(_ g: Painter) {
             g.reset()
             var k = 0
-            while g.vertices < target {
+            while g.vertices < target && g.overflow == 0 {   // the budget is 209 715: "210 k" is the whole of it
                 let x = 200 + Double(k % 40) * 35, y = 80 + Double((k / 40) % 16) * 40, a = Double(k) * 0.37
                 var trail: [SIMD2<Double>] = []
                 for i in 0..<12 { trail.append(SIMD2(x - cos(a) * Double(70 - 6 * i) + 4 * sin(Double(i) * 0.8), y - sin(a) * Double(70 - 6 * i) + 3 * cos(Double(i)))) }

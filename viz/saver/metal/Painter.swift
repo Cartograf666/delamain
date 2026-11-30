@@ -38,6 +38,10 @@ final class Painter: PainterAPI {
     private var hasSub = false                  // painter.js `sub`: the open subpath is path.last
     private var ellipseShape: [SIMD2<Double>]?
     private var colours: [String: SIMD4<Double>] = [:]
+    private var uvScratch: [SIMD2<Double>] = []
+    private var scratchP: [SIMD2<Double>] = [], scratchW: [Double] = [], scratchA: [Double] = []
+    private var scratchSides: [(SIMD2<Double>, SIMD2<Double>)] = []
+    private static let quadUV = [SIMD2<Double>(0, -1), SIMD2(1, -1), SIMD2(1, 1), SIMD2(0, 1)]
 
     // The two streams: raw storage sized for the whole budget, so tessellation never reallocates.
     private static let maxFloats = CityCounts.painterMaxVertices * 10
@@ -137,7 +141,11 @@ final class Painter: PainterAPI {
         // per point: uv and colour (painter.js computes them per emitted vertex; the values are the same)
         let n = pts.count
         let fm = Float(mode), fz = Float(depth), ga = globalAlpha
-        var uv = [SIMD2<Double>](repeating: .zero, count: n)
+        if uvScratch.count < n { uvScratch = [SIMD2<Double>](repeating: .zero, count: n * 2) }
+        var uv: [SIMD2<Double>] = []
+        swap(&uv, &uvScratch)            // unique, so writing it does not copy
+        defer { swap(&uv, &uvScratch) }
+        for i in 0..<n { uv[i] = .zero }
         if let g = grad {
             for i in 0..<n {
                 let v = Painter.inverse(pts[i], g.matrix)
@@ -150,20 +158,27 @@ final class Painter: PainterAPI {
         } else if let uvs {
             for i in 0..<min(n, uvs.count) { uv[i] = uvs[i] }
         }
-        let triangles = n - 2
+        // fans [0, j, j + 1]; the budget is shared by both streams, as painter.js's one Float32Array
+        let room = Painter.maxFloats - softStore.used - sharpStore.used
+        let triangles = n - 2, fit = min(triangles * 3, max(0, room / 10))
+        overflow += triangles * 3 - fit
         var used = store.used
         let p = store.data
-        for j in 1...triangles {
-            for i in [0, j, j + 1] {
-                guard used + 10 <= Painter.maxFloats - (store === softStore ? sharpStore.used : softStore.used) else { overflow += 1; continue }
-                let q = pts[i], vc = (varying != nil && i < varying!.count) ? varying![i] : c
-                p[used] = Float(q.x); p[used + 1] = Float(q.y); p[used + 2] = fz
-                p[used + 3] = Float(vc.x); p[used + 4] = Float(vc.y); p[used + 5] = Float(vc.z); p[used + 6] = Float(vc.w * ga)
-                p[used + 7] = Float(uv[i].x); p[used + 8] = Float(uv[i].y); p[used + 9] = fm
-                used += 10
-                store.batches[store.batches.count - 1].count += 1
-            }
+        let hasVarying = varying != nil
+        @inline(__always) func put(_ i: Int) {
+            let q = pts[i], vc = hasVarying && i < varying!.count ? varying![i] : c, t = uv[i]
+            p[used] = Float(q.x); p[used + 1] = Float(q.y); p[used + 2] = fz
+            p[used + 3] = Float(vc.x); p[used + 4] = Float(vc.y); p[used + 5] = Float(vc.z); p[used + 6] = Float(vc.w * ga)
+            p[used + 7] = Float(t.x); p[used + 8] = Float(t.y); p[used + 9] = fm
+            used += 10
         }
+        var k = 0
+        for j in 1...triangles {
+            if k < fit { put(0); k += 1 }
+            if k < fit { put(j); k += 1 }
+            if k < fit { put(j + 1); k += 1 }
+        }
+        store.batches[store.batches.count - 1].count += fit
         store.used = used
     }
 
@@ -249,8 +264,12 @@ final class Painter: PainterAPI {
         @inline(__always) func dist(_ p: SIMD2<Double>, _ q: SIMD2<Double>) -> Double { let d = p - q; return (d.x * d.x + d.y * d.y).squareRoot() }
         let isClosed = dist(source[0], source[source.count - 1]) < 0.001
         let N = source.count - (isClosed ? 1 : 0)
-        var P: [SIMD2<Double>] = [], W: [Double] = [], A: [Double] = []
-        P.reserveCapacity(N * 5 + 1); W.reserveCapacity(N * 5 + 1); A.reserveCapacity(N * 5 + 1)
+        // scratch arrays kept across calls (swapped out, so they stay unique while written)
+        var P: [SIMD2<Double>] = [], W: [Double] = [], A: [Double] = [], sides: [(SIMD2<Double>, SIMD2<Double>)] = []
+        swap(&P, &scratchP); swap(&W, &scratchW); swap(&A, &scratchA); swap(&sides, &scratchSides)
+        defer { swap(&P, &scratchP); swap(&W, &scratchW); swap(&A, &scratchA); swap(&sides, &scratchSides) }
+        P.removeAll(keepingCapacity: true); W.removeAll(keepingCapacity: true); A.removeAll(keepingCapacity: true)
+        sides.removeAll(keepingCapacity: true)
         // rounded joins: each inner corner becomes a 4-segment quadratic from u through p to v
         for i in 0..<N {
             let p = source[i], a = source[(i + N - 1) % N], b = source[(i + 1) % N]
@@ -266,29 +285,28 @@ final class Painter: PainterAPI {
             }
         }
         if isClosed { P.append(P[0]); W.append(W[0]); A.append(A[0]) }
-        let points = P, widths = W, alphas = A
-        let n = points.count
-        let closed = dist(points[0], points[n - 1]) < 0.001
+        let n = P.count
+        let closed = dist(P[0], P[n - 1]) < 0.001
         let rgba = colour(c)
-        var sides: [(SIMD2<Double>, SIMD2<Double>)] = []
-        sides.reserveCapacity(n)
         for i in 0..<n {
-            let p = points[i]
-            let a = points[i > 0 ? i - 1 : closed ? n - 2 : 0], b = points[i < n - 1 ? i + 1 : closed ? 1 : n - 1]
-            let dx = b.x - a.x, dy = b.y - a.y, h = (dx * dx + dy * dy).squareRoot(), len = h != 0 ? h : 1, w = widths[i] / 2
+            let p = P[i]
+            let a = P[i > 0 ? i - 1 : closed ? n - 2 : 0], b = P[i < n - 1 ? i + 1 : closed ? 1 : n - 1]
+            let dx = b.x - a.x, dy = b.y - a.y, h = (dx * dx + dy * dy).squareRoot(), len = h != 0 ? h : 1, w = W[i] / 2
             sides.append((SIMD2(p.x - dy / len * w, p.y + dx / len * w), SIMD2(p.x + dy / len * w, p.y - dx / len * w)))
         }
-        let quadUV = [SIMD2<Double>(0, -1), SIMD2(1, -1), SIMD2(1, 1), SIMD2(0, 1)]
+        var quad = [SIMD2<Double>](repeating: .zero, count: 4), vary = [SIMD4<Double>](repeating: .zero, count: 4)
         for i in 1..<max(1, n) {
             var a = rgba, b = rgba
-            a.w *= alphas[i - 1]; b.w *= alphas[i]
-            emit([sides[i - 1].0, sides[i].0, sides[i].1, sides[i - 1].1], c, uvs: quadUV, mode: mode, varying: [a, b, b, a])
+            a.w *= A[i - 1]; b.w *= A[i]
+            quad[0] = sides[i - 1].0; quad[1] = sides[i].0; quad[2] = sides[i].1; quad[3] = sides[i - 1].1
+            vary[0] = a; vary[1] = b; vary[2] = b; vary[3] = a
+            emit(quad, c, uvs: Painter.quadUV, mode: mode, varying: vary)
         }
         guard !closed else { return }
         // round caps: a fan of 13 points around each open end
         for end in [false, true] {
-            let i = end ? n - 1 : 0, p = points[i], q = points[end ? n - 2 : 1]
-            let angle = atan2(p.y - q.y, p.x - q.x), w = widths[i] / 2
+            let i = end ? n - 1 : 0, p = P[i], q = P[end ? n - 2 : 1]
+            let angle = atan2(p.y - q.y, p.x - q.x), w = W[i] / 2
             if w < 0.01 { continue }
             var cap = [p], uv = [SIMD2<Double>.zero]
             for j in 0..<13 {
@@ -297,7 +315,7 @@ final class Painter: PainterAPI {
                 uv.append(SIMD2(cos(t), sin(t)))
             }
             var cc = rgba
-            cc.w *= alphas[i]
+            cc.w *= A[i]
             let style = PaintStyle.rgba(PaintColor(cc.x, cc.y, cc.z, cc.w))
             if mode == 8 { emit(cap, style, uvs: uv, mode: 10) } else { emit(cap, style) }
         }
