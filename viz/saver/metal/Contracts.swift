@@ -129,6 +129,10 @@ final class SimFrame {
     var windowState: [Float]   // 4 per window: rgb, life
     var traffic: [Float]       // per road
     var lift: [Float]          // per building: the growth.point coefficient
+    /// main.js `setWorkWindows` / `writeWorkWindows` (S7): the working districts' window instances, 7 floats each (origin 3,
+    /// axes 4, as `winInst`), and their states, 4 each. Empty while no district works.
+    var workInstances: [Float] = []
+    var workState: [Float] = []
     init(windows: Int = CityCounts.windows, roads: Int = CityCounts.roads, buildings: Int = CityCounts.buildings) {
         windowState = [Float](repeating: 0, count: windows * 4)
         traffic = [Float](repeating: 0, count: roads)

@@ -8,7 +8,7 @@ import Metal
 
 // ---- sim.json ----------------------------------------------------------------------------------------------------------
 struct SimData: Decodable {
-    static let version = 1
+    static let version = 2   // 2: `ads` (S7)
     let version: Int
     /// sha256 of each input file, by name: the bake's provenance.
     let sources: [String: String]
@@ -55,6 +55,8 @@ struct SimData: Decodable {
     let liveKwins: [[Double]]
     /// growth-plots.json `plots`: the link between /city plot ids and buildings.
     let plots: [SimPlot]
+    /// scene.json `ads`: the 11 ad quads (4 corners each); district-work.js leaves the facade windows they cover out. Version 2.
+    let ads: [[[Double]]]
 
     /// main.js `depth(layer)`.
     func depth(_ layer: Double) -> Double { 0.75 - 1.5 * layer / maxLayer }

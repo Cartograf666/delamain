@@ -10,7 +10,7 @@ import {ensureVmModules, loadCity, signature} from './stub-webgl.mjs';
 
 ensureVmModules();
 
-export const VERSION = 1;       // sim.json
+export const VERSION = 2;       // sim.json; 2: `ads` (the 11 ad quads, district-work.js leaves facade windows under them out: S7)
 export const BIN_VERSION = 2;   // city.bin; 2: hologram.js joined the input hashes, so the header grew by 32 bytes
 export const INPUTS = ['scene.json', 'growth-plots.json', 'live-data.json', 'main.js', 'growth.js', 'vendor/earcut.js', 'hologram.js'];
 /// Every buffer bake takes, by format signature: which occurrence, and how many buffers of that format main.js makes.
@@ -149,6 +149,7 @@ function simJSON(api, assets, windows, hashes) {
     windows: windows.map(([quad, rgb, layer, district, optional, key]) => ({quad, rgb, layer, district, optional, key: !!key})),
     districtNames: live.names, districtTints: live.tints, liveWins: live.wins, liveKwins: live.kwins,
     plots: plots.map(p => ({id: p.id, building: p.building ?? null, ground: p.ground, footprint: p.footprint})),
+    ads: S.ads.map(([q]) => q),
   };
   return JSON.stringify(sim);
 }
