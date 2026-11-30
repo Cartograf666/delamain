@@ -2,8 +2,12 @@
 // recorded fixture and its scenario. The JS side is the page's source text: viz.html declarations are cut out by name,
 // live.js, aquarium.js, render.js, model.js and alerts.js load whole, mapcity.js makeBox and main.js window state and
 // buildingAt are cut out too; only the browser, WebGL and the aquarium runtime (S5) are stubs.
+// The scenario runs once per phase (scenario.json `phases`: the same events with wallStart shifted, so a cold city is
+// covered too), each phase in a fresh vm and a fresh Swift process.
 // Usage: node viz/saver/tests/s4-state-parity.mjs [--perturb state|heat|windows|camera|alerts|project] [--bin <s4-dump>] [--keep]
-// Exit 0 when every check passes. A perturbation is applied on the Swift side only and must make its check fail.
+// Exit 0 when every check passes. A perturbation is applied on the Swift side only and must make its check fail;
+// s4-offscreen.sh also builds mutated copies of the port (--bin) that must fail. Coverage checks fail when the scenario
+// stops exercising clampCamera, alerts restored from /history or the tower-window rate below 1.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -64,8 +68,7 @@ const scenario = fixture('scenario.json');
 const cityData = fixture('city.json');
 cityData.projects.push(...scenario.cityPatch.projects);
 const SRC = 'http://fixture';
-const responses = { [`${SRC}/city`]: cityData, [`${SRC}/history?hours=168`]: fixture('history.json'),
-  'http://fixture/assets/gl/live-data.json': null };
+function makeContext(responses) {
 const sandbox = {
   console, URLSearchParams, structuredClone,
   document: { getElementById: element, createElement: element, querySelector: element, documentElement: { lang: '', style: { setProperty() {} } }, head: element() },
@@ -82,9 +85,12 @@ const sandbox = {
 };
 sandbox.globalThis = sandbox;
 const context = vm.createContext(sandbox);
+vm.runInContext(code, context, { filename: 's4-page.js' });
+return context;
+}
 const glue = `
 const __clock={perf:0,wall:0};performance.now=()=>__clock.perf;Date.now=()=>__clock.wall;
-let __dispatches=[];
+let __dispatches=[];const __cov={clampXY:0,clampZ:0,sync:0,rateBelow1:0,rateMin:1,rateMax:0};
 class __City{constructor(data,pack){this.data=data;this.pack=pack;this.scale=pack.scale;this.ca=Math.cos(data.g*Math.PI/180);this.sa=Math.sin(data.g*Math.PI/180);}
 ${MAPCITY}
 placeHubs(){return this.live.placeHubs();} fly(){} applyState(){} }
@@ -94,7 +100,9 @@ ${runtimeLine('owner')}
 ${runtimeLine('mainPad')}
 const heat=new Array(N).fill(0);
 return {mainPad,owner,heat,fl:[],dispatch(d,now,role,key){__dispatches.push([d,role??null,key??null]);},
-  update(now,dt){for(let i=0;i<N;i++)heat[i]=live.model.heat(C.names[i].toLowerCase());live.updateWindows(now,dt,heat);},draw(){},clear(){}};}
+  update(now,dt){for(let i=0;i<N;i++)heat[i]=live.model.heat(C.names[i].toLowerCase());
+    const r=Math.min(1,.3+heat.reduce((a,b)=>a+b,0)/N*1.4);if(r<1)__cov.rateBelow1++;__cov.rateMin=Math.min(__cov.rateMin,r);__cov.rateMax=Math.max(__cov.rateMax,r);
+    live.updateWindows(now,dt,heat);},draw(){},clear(){}};}
 function __gpu(S){const depth=l=>.75-1.5*l/S.maxLayer;
 ${windowsCode}
 ${grab(main, 'buildingAt')}
@@ -107,6 +115,8 @@ async function __run(I){
   const city=new __City(I.mapData,I.pack);layerCity=city;
   const live=city.live=new GPUCityLive(city,I.config);
   const rand0=live.rand;let rc=0;live.rand=()=>{rc++;return rand0();};
+  const clamp0=live.clampCamera.bind(live);
+  live.clampCamera=sync=>{const b=[cam.x,cam.y,cam.z];clamp0(sync);if(cam.x!==b[0]||cam.y!==b[1])__cov.clampXY++;if(cam.z!==b[2])__cov.clampZ++;if(sync)__cov.sync++;};
   await live.prepare(async()=>gpu);
   await loadCity(src);applyState(src,I.state0);await live.initialize();
   const probes=[['codex-backlog-20261023',''],['codex-backlog-20261023','alpha-scan'],['codex-backlog-20261023','beta-fix'],['codex-backlog-20261023','gamma'],['fixture-1','alpha-scan'],['nowhere','']];
@@ -122,14 +132,15 @@ async function __run(I){
     counts:counts(),projects:probes.map(([s,t])=>cityProject(src,s,t)?.id??null),dispatches:__dispatches.splice(0),
     celebrations:(m.celebrations||[]).map(c=>c.id),atLoad:[...(m.celebratedAtLoad||[])].sort(),
     view:live.cameraView(),K,base:[BASE.x,BASE.y],pulses:live.pulses.length,windows:Array.from(gpu.windowState)};};
-  const out={frames:[snap(-1)],cams:[],base};
+  const out={frames:[snap(-1)],cams:[],base,cov:__cov};
   const dt=1/60;
   for(let f=0;f<I.frames;f++){
     __clock.perf=f*1000/60;__clock.wall=I.wallStart+__clock.perf;
     for(const e of I.events)if(e.frame===f){
       if(e.line)live.event(src,e.line,false);
       else if(e.state)applyState(src,e.state);
-      else if(e.cascade)live.cascade(e.cascade[0],__clock.perf,e.cascade[1],e.cascade[2],e.cascade[3],e.cascade[4]);}
+      else if(e.cascade)live.cascade(e.cascade[0],__clock.perf,e.cascade[1],e.cascade[2],e.cascade[3],e.cascade[4]);
+      else if(e.camera){if(e.camera.z!=null)cam.z=e.camera.z;cam.x+=e.camera.dx||0;cam.y+=e.camera.dy||0;clampCam();}}
     moveCamera(__clock.perf,dt);live.step(__clock.perf,dt);for(const m of machines.values())sweepLanded(m);
     out.cams.push([cam.x,cam.y,cam.z,cam.tx,cam.ty,cam.tz,cam.until]);
     if(f%I.checkEvery===0||f===I.frames-1)out.frames.push(snap(f));}
@@ -137,11 +148,8 @@ async function __run(I){
 `;
 const code = [VIZ.map(n => grab(page, n)).join('\n'), read('assets/live/model.js'), read('assets/live/alerts.js'), read('assets/live/render.js'),
   read('assets/live/aquarium.js'), read('assets/gl/live.js'), glue].join('\n;\n');
-vm.runInContext(code, context, { filename: 's4-page.js' });
 
-// ---- the scenario: resolved once, fed to both sides ----------------------------------------------------------------------
-const wallStart = Date.parse(scenario.wallStart);
-let state = fixture('state.json');
+// ---- the scenario: resolved once per phase, fed to both sides -----------------------------------------------------------
 const clone = o => structuredClone(o);
 function patch(s, p) {
   s = clone(s);
@@ -156,24 +164,22 @@ function patch(s, p) {
   if (p.celebrations) s.celebrations = clone(p.celebrations);
   return s;
 }
-const events = scenario.events.map(e => {
-  if (e.line) return { frame: e.frame, line: { ...e.line, at: new Date(wallStart + e.frame * 1000 / 60).toISOString() } };
-  if (e.state) { state = patch(state, scenario.patches[e.state]); return { frame: e.frame, state }; }
-  return e;
-});
-const input = { src: SRC, viewport: scenario.viewport, wallStart, frames: scenario.frames, checkEvery: scenario.checkEvery,
-  config: json('assets/live/config.json'), state0: fixture('state.json'), city: cityData, history: fixture('history.json'), events,
-  mapData: json('assets/map/city.json'), pack: json('assets/map/pack.json'), scene };
+function resolve(wallStart) {
+  let state = fixture('state.json');
+  const events = scenario.events.map(e => {
+    if (e.line) return { frame: e.frame, line: { ...e.line, at: new Date(wallStart + e.frame * 1000 / 60).toISOString() } };
+    if (e.state) { state = patch(state, scenario.patches[e.state]); return { frame: e.frame, state }; }
+    return e;
+  });
+  const history = fixture('history.json');
+  for (const h of scenario.historyPatch?.lines || [])
+    history.lines.push({ ...h.line, at: h.at ?? new Date(wallStart - h.agoSeconds * 1000).toISOString() });
+  return { src: SRC, viewport: scenario.viewport, wallStart, frames: scenario.frames, checkEvery: scenario.checkEvery,
+    config: json('assets/live/config.json'), state0: fixture('state.json'), city: cityData, history, events,
+    mapData: json('assets/map/city.json'), pack: json('assets/map/pack.json'), scene };
+}
 
-const t0 = Date.now();
-const js = await context.__run(input);
-console.log(`INFO JS side: ${scenario.frames} frames in ${Date.now() - t0} ms, ${js.frames.length} checkpoints, ${js.frames.at(-1).rand} rand() calls`);
-
-// ---- the Swift side --------------------------------------------------------------------------------------------------------
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 's4-parity-'));
-const swiftInput = { ...input, baseState: js.base, gl };
-delete swiftInput.mapData; delete swiftInput.scene; delete swiftInput.pack; delete swiftInput.config;
-fs.writeFileSync(path.join(tmp, 'input.json'), JSON.stringify(swiftInput));
 let bin = opt('--bin');
 if (!bin) {
   bin = path.join(tmp, 's4-dump');
@@ -183,8 +189,6 @@ if (!bin) {
     '-module-name', 'DelamainLive', ...['ScreenSaver', 'QuartzCore', 'AppKit', 'CoreImage', 'IOKit', 'Metal'].flatMap(f => ['-framework', f]),
     ...files, '-o', bin], { cwd: viz, stdio: 'inherit' });
 }
-execFileSync(bin, [path.join(tmp, 'input.json'), path.join(tmp, 'swift.json')], { stdio: 'inherit', env: { ...process.env, S4_PERTURB: perturb } });
-const sw = JSON.parse(fs.readFileSync(path.join(tmp, 'swift.json'), 'utf8'));
 
 // ---- comparing -------------------------------------------------------------------------------------------------------------
 let failures = 0;
@@ -212,28 +216,61 @@ function diff(a, b, tol, at = '') {
   return a === b ? null : `${at}: JS ${JSON.stringify(a)} vs Swift ${JSON.stringify(b)}`;
 }
 const pick = (frames, keys) => frames.map(f => Object.fromEntries(keys.map(k => [k, f[k]])));
-const firstFrame = (keys, tol) => {
-  if (js.frames.length !== sw.frames.length) return `checkpoints: JS ${js.frames.length} vs Swift ${sw.frames.length}`;
-  for (let i = 0; i < js.frames.length; i++) {
-    const d = diff(pick([js.frames[i]], keys)[0], pick([sw.frames[i]], keys)[0], tol);
-    if (d) return `frame ${js.frames[i].frame}${d}`;
-  }
-  return null;
-};
-check('stages, hubs (building, ctx, questions, place), cabs, counts, celebrations (exact; positions 1e-9)', firstFrame(['stages', 'hubs', 'cabs', 'counts', 'celebrations', 'atLoad'], 1e-9));
-check('project of a stage, including codex-backlog-20261023 by tag prefix (exact)', firstFrame(['projects'], 0));
-check('district heat and hub heat (1e-9)', firstFrame(['heat', 'hubHeat'], 1e-9));
-check('open alerts: QUESTION / BLOCKED / failed EXIT and their answers (exact)', firstFrame(['alerts'], 0));
-check('lines handed to aq.dispatch: district, role, cab (exact)', firstFrame(['dispatches'], 0));
-check('live.rand() calls (exact)', firstFrame(['rand'], 0));
-check('window state after updateWindows/cascade at 1/60 s (|Δ| <= 1e-6)', firstFrame(['windows', 'pulses'], 1e-6));
-check('camera: fit, cameraView at checkpoints (1e-9)', firstFrame(['view', 'K', 'base'], 1e-9));
-const camDiff = (() => {
-  if (js.cams.length !== sw.cams.length) return `frames: JS ${js.cams.length} vs Swift ${sw.cams.length}`;
-  for (let i = 0; i < js.cams.length; i++) { const d = diff(js.cams[i], sw.cams[i], 1e-9, '[x,y,z,tx,ty,tz,until]'); if (d) return `frame ${i}${d}`; }
-  return null;
-})();
-check('camera: focus, moveCamera, clampCamera on every frame of the event script (1e-9)', camDiff);
+
+const phases = scenario.phases || [{ name: 'hot', wallShiftMinutes: 0 }];
+const coverage = {};
+for (const phase of phases) {
+  const input = resolve(Date.parse(scenario.wallStart) + phase.wallShiftMinutes * 60000);
+  const responses = { [`${SRC}/city`]: cityData, [`${SRC}/history?hours=168`]: input.history };
+  const t0 = Date.now();
+  const js = await makeContext(responses).__run(input);
+  console.log(`INFO ${phase.name}: JS side ${scenario.frames} frames in ${Date.now() - t0} ms, ${js.frames.length} checkpoints, ` +
+    `${js.frames.at(-1).rand} rand() calls; clamp moved x/y on ${js.cov.clampXY} calls, z on ${js.cov.clampZ}, ${js.cov.sync} sync calls; ` +
+    `tower-window rate ${js.cov.rateMin.toFixed(3)}..${js.cov.rateMax.toFixed(3)}, below 1 on ${js.cov.rateBelow1} frames; ` +
+    `alerts restored from history: ${js.frames[0].alerts.flatMap(e => e.items.map(q => `${e.stage}/${q.role}/${q.kind}`)).join(', ') || 'none'}`);
+  coverage[phase.name] = js;
+
+  // ---- the Swift side ------------------------------------------------------------------------------------------------------
+  const swiftInput = { ...input, baseState: js.base, gl };
+  delete swiftInput.mapData; delete swiftInput.scene; delete swiftInput.pack; delete swiftInput.config;
+  fs.writeFileSync(path.join(tmp, `input-${phase.name}.json`), JSON.stringify(swiftInput));
+  execFileSync(bin, [path.join(tmp, `input-${phase.name}.json`), path.join(tmp, `swift-${phase.name}.json`)],
+    { stdio: 'inherit', env: { ...process.env, S4_PERTURB: perturb } });
+  const sw = JSON.parse(fs.readFileSync(path.join(tmp, `swift-${phase.name}.json`), 'utf8'));
+
+  const firstFrame = (keys, tol) => {
+    if (js.frames.length !== sw.frames.length) return `checkpoints: JS ${js.frames.length} vs Swift ${sw.frames.length}`;
+    for (let i = 0; i < js.frames.length; i++) {
+      const d = diff(pick([js.frames[i]], keys)[0], pick([sw.frames[i]], keys)[0], tol);
+      if (d) return `frame ${js.frames[i].frame}${d}`;
+    }
+    return null;
+  };
+  const p = phase.name + ': ';
+  check(p + 'stages, hubs (building, ctx, questions, place), cabs, counts, celebrations (exact; positions 1e-9)', firstFrame(['stages', 'hubs', 'cabs', 'counts', 'celebrations', 'atLoad'], 1e-9));
+  check(p + 'project of a stage, including codex-backlog-20261023 by tag prefix (exact)', firstFrame(['projects'], 0));
+  check(p + 'district heat and hub heat (1e-9)', firstFrame(['heat', 'hubHeat'], 1e-9));
+  check(p + 'open alerts: restored from /history, QUESTION / BLOCKED / failed EXIT and their answers (exact)', firstFrame(['alerts'], 0));
+  check(p + 'lines handed to aq.dispatch: district, role, cab (exact)', firstFrame(['dispatches'], 0));
+  check(p + 'live.rand() calls (exact)', firstFrame(['rand'], 0));
+  check(p + 'window state after updateWindows/cascade at 1/60 s (|Δ| <= 1e-6)', firstFrame(['windows', 'pulses'], 1e-6));
+  check(p + 'camera: fit, cameraView at checkpoints (1e-9)', firstFrame(['view', 'K', 'base'], 1e-9));
+  const camDiff = (() => {
+    if (js.cams.length !== sw.cams.length) return `frames: JS ${js.cams.length} vs Swift ${sw.cams.length}`;
+    for (let i = 0; i < js.cams.length; i++) { const d = diff(js.cams[i], sw.cams[i], 1e-9, '[x,y,z,tx,ty,tz,until]'); if (d) return `frame ${i}${d}`; }
+    return null;
+  })();
+  check(p + 'camera: focus, moveCamera, clampCamera on every frame of the event script (1e-9)', camDiff);
+}
+
+// ---- coverage: what the scenario must keep exercising for the checks above to mean something ------------------------------
+const restored = Object.values(coverage).map(js => js.frames[0].alerts.flatMap(e => e.items.map(q => q.kind)));
+check('coverage: clampCamera moves x/y and clamps z, with a sync call, in every phase',
+  Object.entries(coverage).map(([n, js]) => js.cov.clampXY && js.cov.clampZ && js.cov.sync ? null : `${n}: x/y ${js.cov.clampXY}, z ${js.cov.clampZ}, sync ${js.cov.sync}`).find(Boolean) ?? null);
+check('coverage: alerts restored from /history (a QUESTION and a failed EXIT) in every phase',
+  restored.every(k => k.includes('QUESTION') && k.includes('STOP')) ? null : JSON.stringify(restored));
+check('coverage: the tower-window rate is below 1 on some frames of the cold phase',
+  coverage.cold && coverage.cold.cov.rateBelow1 > 0 ? null : `cold rate ${coverage.cold?.cov.rateMin}..${coverage.cold?.cov.rateMax}`);
 
 // sources the port follows: a changed hash means the port is behind, not that the build is broken
 for (const file of ['LiveState.swift', 'Camera.swift', 'Windows.swift']) {
