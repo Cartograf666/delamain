@@ -263,6 +263,9 @@ def list_models(binary: str, timeout: float) -> tuple:
             return None, f"`agy models` did not answer within {timeout:g} s"
         finally:
             if child is not None and child.returncode is None:
+                # Accepted (decision D-NEON): if `ps` fails here, or agy starts a child after its snapshot, a short-lived
+                # process of `agy models` can outlive this rare path. A group of agy's own would catch it, but would
+                # survive the hub's SIGKILL of our group (above).
                 kill_tree(child)
                 try:
                     child.wait(timeout=1)  # a killed agy can linger: never block on it
@@ -291,7 +294,8 @@ def not_listed(model: str, source: str, ids: list) -> str:
 
 def quota_group(model: str, reading=None):
     """(key in a quota reading, name) of the /usage group that serves `model`, or None for a family with no known group.
-    A reading with the older panel's third group serves the standalone Argon from it (Orchestrator (Argon) never was)."""
+    A reading with ARGON_KEY (the older panel's third group, or a cut panel that may be one) serves the standalone Argon
+    from it, so without a figure there its quota is unknown (Orchestrator (Argon) never was in that group)."""
     if reading and model.startswith("gemini-4-argon-") and ARGON_KEY in reading:
         return ARGON_KEY, "Gemini 4 Argon"
     for prefix, key, name in QUOTA_GROUPS:
@@ -433,7 +437,9 @@ def parse(text: str) -> dict:
                "claude_weekly_remaining": claude.get("weekly"), "claude_5h_remaining": claude.get("5h"),
                "seen_at": int(time.time()),
                "tier": tier.group(0).strip("()") if tier else None}
-    if "GEMINI 4 ARGON" in flat:
+    # A cut panel may have stopped before the older panel's third heading, so it cannot say that the standalone Argon
+    # shares the Gemini bar: it has the key, with no figure. Only a complete panel without the heading says so.
+    if "GEMINI 4 ARGON" in flat or not _panel_complete(text):
         reading[ARGON_KEY] = _windows(section("GEMINI 4 ARGON", "Within each group")).get("weekly")
     return reading
 

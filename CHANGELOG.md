@@ -12,13 +12,15 @@
     `check` takes `--model`.
   - The floor (`--min-left`, `AGENT_HUB_AGY_REVIEW_MIN_LEFT`) applies to the weekly bar of the `/usage` group that serves
     the model: Gemini for `gemini-*`, Claude + GPT for `claude-*` and `gpt-*`. The older panel with a third group is
-    still read, and there a standalone `gemini-4-argon-*` model is judged by the Argon group's bar.
+    still read, and there a standalone `gemini-4-argon-*` model is judged by the Argon group's bar. From a cut panel
+    that stops before that group's heading, its quota is unknown rather than the Gemini bar.
   - `limits --json` no longer has `argon_weekly_remaining`, also when it answers from an older cache. The new
     model-neutral keys are `review_model` and `review_weekly_remaining` (the weekly figure of that model's group; added
     to the answer, not cached). An `agy-limits.json` written by 1.0.30 or earlier is still read; its Argon figure counts
     only for a standalone `gemini-4-argon-*` model.
-  - A `/usage` panel cut off by the time limit is no longer cached, and a cached reading without the figure of the
-    model's group is read again: before, a missing figure passed the floor for ten minutes.
+  - A `/usage` panel cut off by the time limit is no longer cached, and `check` and `run` read the panel again when a
+    cached reading lacks the figure of the model's group: before, a missing figure passed the floor for ten minutes.
+    `limits --json --max-age` returns a fresh cache as it is.
   - `agy models` ids of any length are read; the 64-character limit applies only to the id you pass.
   - A `check` that the hub kills at its timeout takes `agy models` with it, because agy stays in the caller's process
     group. On its own timeout, or on a `SIGTERM` sent to it alone, `agy-review` kills `agy models` and what it started.

@@ -292,8 +292,10 @@ prints no id (no network, not signed in) is *unknown*, not a refusal.
 and Claude + GPT (`claude-*`, `gpt-*`). The floor applies to the weekly bar of the group that serves the selected model;
 for a model of another family the quota is unknown. An older panel had a third group, for the standalone Argon: where it
 is drawn, a `gemini-4-argon-*` model is judged by that bar (`gemini-pro-orchestrator-argon` stays in the Gemini group). A
-panel cut off by the time limit counts for the answer it was read for and is not cached, and a cached reading that lacks
-the figure of the model's group is read again.
+panel cut off by the time limit counts for the answer it was read for and is not cached; if it stops before the Argon
+heading, a standalone `gemini-4-argon-*` model's quota is unknown, because the cut panel may be the older one. `check`
+and `run` read the panel again when a cached reading lacks the figure of the selected model's group;
+`limits --json --max-age` returns a fresh cache as it is, so that figure can be `null` there.
 
 `agy-review run --cwd <checkout> --brief <file> [--model M] [--name N] [--add-dir D]... [--min-left PCT] [--stage S]`
 starts the review detached and prints `run: <dir>` (`<hub home>/agy-runs/<name>-<time>`), `model: <id>` and, once the

@@ -564,6 +564,15 @@ check "$(AGENT_HUB_AGY_REVIEW_MODEL=$A4 $B/agy-review limits --json --from-file 
 old_cache '"gemini_weekly_remaining": 100.0, "argon_weekly_remaining": 5.0'; dry --model $A4; check $? 3 "a 1.0.30 cache from that panel holds the standalone Argon back too"
 old_cache '"gemini_weekly_remaining": 100.0, "argon_weekly_remaining": null'; rm -f $FA/interactive.log
 FAKE_AGY_PANEL=$PANEL dry --model $A4; check "$?-$(wc -l < $FA/interactive.log | tr -d ' ')" "0-1" "…a 1.0.30 cache with no Argon figure is read again, and today's panel has the id in the Gemini group"
+# cut before Argon's heading, the older panel looks like a two-group one: the shared bar must not stand in for Argon's
+sed -e '/GEMINI 4 ARGON/,$d' -e 's/99\.79%/5.00%/' $P/panel-old.txt > $P/panel-old-cut.txt
+rm -f $R/agy-limits.json; FAKE_AGY_PANEL=$P/panel-old-cut.txt $B/agy-review check --model $A4 > $P/c.out 2>&1
+check "$?-$(grep -c 'weekly quota left unknown (not a refusal)' $P/c.out)" "0-1" "an older panel cut before Argon's heading, Gemini 5 %: the standalone Argon's quota is unknown to check"
+rm -f $R/agy-limits.json; FAKE_AGY_PANEL=$P/panel-old-cut.txt dry --model $A4; check $? 0 "…and to run"
+check "$(AGENT_HUB_AGY_REVIEW_MODEL=$A4 $B/agy-review limits --json --from-file $P/panel-old-cut.txt | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["review_weekly_remaining"], d["gemini_weekly_remaining"], "argon_weekly_remaining" in d)')" "None 5.0 False" "…and to limits"
+rm -f $R/agy-limits.json; FAKE_AGY_PANEL=$P/panel-old-cut.txt dry; check $? 3 "positive control: another gemini model is refused by the 5 % that cut panel did show"
+sed 's/99\.95%/5.00%/' $PANEL > $P/panel-low.txt
+rm -f $R/agy-limits.json; FAKE_AGY_PANEL=$P/panel-low.txt dry --model $A4; check $? 3 "positive control: a complete two-group panel serves the standalone Argon from the Gemini bar"
 unset FAKE_AGY_MODELS FAKE_AGY_PANEL
 
 # ======== limits never hands out the retired key, whatever wrote the cache
