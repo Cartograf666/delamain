@@ -14,7 +14,8 @@ echo 'BRIEF-MARKER review the diff' > $P/brief.md
 chmod +x $T/fake_agy.py
 mkdir -p $P/stubbin; ln -s $T/fake_agy.py $P/stubbin/agy   # `agy` on PATH is the stand-in too: the real one is never run
 export HOME=$OWNER AGENT_HUB_AGY_BIN=$T/fake_agy.py FAKE_AGY_DIR=$FA PATH=$P/stubbin:$PATH
-unset AGENT_HUB_AGY_REVIEW_MODEL AGENT_HUB_AGY_REVIEW_MIN_LEFT FAKE_AGY_PANEL FAKE_AGY_HANG FAKE_AGY_STAY FAKE_AGY_MODELS FAKE_AGY_MODELS_EXIT
+unset AGENT_HUB_AGY_REVIEW_MODEL AGENT_HUB_AGY_REVIEW_MIN_LEFT FAKE_AGY_PANEL FAKE_AGY_HANG FAKE_AGY_PANEL_HANG FAKE_AGY_STAY \
+      FAKE_AGY_MODELS FAKE_AGY_MODELS_EXIT FAKE_AGY_MODELS_HANG FAKE_AGY_MODELS_CHILD
 PANEL=$T/fixtures/agy-usage-panel-1.5.21.txt   # what agy 1.5.21 drew for /usage (the account's address replaced)
 check "$(command -v agy)" "$P/stubbin/agy" "the agy on PATH is the stand-in"
 COREAL=$(cd $CO && pwd -P); EXREAL=$(cd $EX && pwd -P); RH=$R/agy-review-home
@@ -345,6 +346,17 @@ rm -f $FA/models.log; dry; check "$(tail -1 $FA/models.log)" "$(cd $OWNER && pwd
 rm -f $FA/models.log; $B/agy-review check > /dev/null; $B/agy-review check > /dev/null
 check "$(wc -l < $FA/models.log | tr -d ' ')" 2 "check reads the list every time: a model that left is not kept green by a cache"
 
+# the catalog's ids are read as they come: the limit on the id a user passes (64 characters) is not a limit on theirs
+LONG=gemini-5-$(python3 -c 'print("x" * 80)')-high
+printf '%s\tA long id\n' $LONG > $P/models-long.txt; seed 100
+FAKE_AGY_MODELS=$P/models-long.txt $B/agy-review check > $P/c.out 2>&1; check $? 1 "a catalog of ids over 64 characters is a list: the default is not in it, and check fails"
+FAKE_AGY_MODELS=$P/models-long.txt dry; rc=$?; check "$rc-$(grep -c "available gemini ids: $LONG\$" $P/dry.err)" "3-1" "…run refuses it too and names the id that is there"
+printf 'vendor/model:v2\tAnother shape\ngemini-4-neon-high\tGemini 4 Neon (High)\n%s\tA long id\n' $LONG > $P/models-mixed.txt
+FAKE_AGY_MODELS=$P/models-mixed.txt $B/agy-review check > $P/c.out 2>&1; check "$?-$(grep -c 'model gemini-4-neon-high listed' $P/c.out)" "0-1" "…and next to the default it changes nothing"
+printf 'Error:\tnot signed in\n' > $P/models-error-tab.txt
+FAKE_AGY_MODELS=$P/models-error-tab.txt $B/agy-review check > $P/c.out 2>&1; check "$?-$(grep -c 'listed no model ids' $P/c.out)" "0-1" "…while a notice with a tab in it is still not an id"
+dry --model $LONG; check $? 2 "the id the user passes keeps its limit"
+
 # ======== `agy models` that cannot be read (no network, not signed in) is unknown, not a refusal
 seed 80
 FAKE_AGY_MODELS_EXIT=1 $B/agy-review check > $P/c.out 2>&1; check $? 0 "agy models unavailable: check is not a refusal"
@@ -422,6 +434,36 @@ seed 80; (cd $P && $B/hub reviewer --second --author claude --json 2>/dev/null) 
 seed 80; (cd $P && AGENT_HUB_AGY_REVIEW_MODEL=$GONE $B/hub reviewer --second --author claude --json 2>/dev/null) > $P/hub.json; check "$?-$(jf $P/hub.json 'd["chosen"]')" "1-None" "…and a model agy no longer lists makes it unavailable, full quota or not"
 (cd $P && AGENT_HUB_AGY_REVIEW_MODEL=$GONE $B/hub reviewer --second --author claude --all --json 2>/dev/null) > $P/hub-all.json
 check "$(jf $P/hub-all.json '[e["why"] + " | " + e.get("check_output", "") for e in d["entries"] if e["name"] == "gemini"][0]' | grep -c "check exited 1 | model $GONE (from AGENT_HUB_AGY_REVIEW_MODEL) is not in")" 1 "…with the model named in what the hub shows (--all)"
+
+# a check that is killed from outside takes its agy with it. gone PIDFILE: "none" when every recorded process has ended
+# (given 3 s to be reaped), else the ones left, which are then killed so that a failing run leaves nothing behind
+gone(){ local i p left; [ -s $1 ] || { echo "nothing-recorded"; return; }
+  for i in $(seq 1 30); do left=""; for p in $(cat $1); do kill -0 $p 2>/dev/null && left="$left $p"; done; [ -z "$left" ] && break; sleep 0.1; done
+  if [ -z "$left" ]; then echo none; else kill -9 $left 2>/dev/null; echo "left:$left"; fi; }
+# the hub kills the check's process group with SIGKILL at its timeout, which no handler in agy-review can see. 1 s first;
+# a machine so loaded that agy had not started by then is given 2 and 3 s, all below the 4 s agy-review gives the list
+for HT in 1 2 3; do
+  rm -f $FA/models.pids $R/agy-limits.json
+  (cd $P && AGENT_HUB_REVIEW_CHECK_TIMEOUT=$HT FAKE_AGY_MODELS_HANG=1 FAKE_AGY_MODELS_CHILD=1 $B/hub reviewer --second --author claude --all) > $P/hub.kill 2>&1
+  [ -s $FA/models.pids ] && break
+done
+check "$(grep -c "gemini (skill delamain:agy-review): not available — check did not finish in $HT s" $P/hub.kill)-$(wc -l < $FA/models.pids | tr -d ' ')" "1-2" "AGENT_HUB_REVIEW_CHECK_TIMEOUT=$HT: the hub cuts check short while agy models and its child run"
+check "$(gone $FA/models.pids)" none "…and neither outlives it"
+# the same while the quota panel is being read
+rm -f $FA/interactive.pids $R/agy-limits.json
+(cd $P && AGENT_HUB_REVIEW_CHECK_TIMEOUT=3 FAKE_AGY_PANEL_HANG=1 $B/hub reviewer --second --author claude --all) > $P/hub.kill2 2>&1
+check "$(gone $FA/interactive.pids)" none "an agy drawing the panel does not outlive a check the hub cut short"
+# SIGTERM to check alone, not to its group (a `timeout` wrapper does that)
+rm -f $FA/models.pids
+FAKE_AGY_MODELS_HANG=1 FAKE_AGY_MODELS_CHILD=1 $B/agy-review check > $P/c.out 2>&1 &
+CHECK_PID=$!
+for i in $(seq 1 100); do [ "$(cat $FA/models.pids 2>/dev/null | wc -l | tr -d ' ')" = 2 ] && break; sleep 0.05; done
+kill -TERM $CHECK_PID; wait $CHECK_PID; check $? 143 "SIGTERM to check alone: it ends as stopped by that signal"
+check "$(gone $FA/models.pids)" none "…and takes agy models and its child with it"
+# its own timeout ends what agy models started, too
+rm -f $FA/models.pids; seed 80
+FAKE_AGY_MODELS_HANG=1 FAKE_AGY_MODELS_CHILD=1 bounded 30 $B/agy-review check > $P/c.out 2>&1; check "$?-$(wc -l < $FA/models.pids | tr -d ' ')" "0-2" "agy models that hangs: check gives up on the list by itself"
+check "$(gone $FA/models.pids)" none "…and ends agy models and its child"
 rm $R/config.json
 
 # ======== the /usage panel parser, on the panel agy 1.5.21 draws: two groups, no Argon
@@ -488,6 +530,46 @@ unset FAKE_AGY_PANEL; rm -f $R/agy-limits.json
 $B/agy-review limits > /dev/null 2> $P/l3.err; check $? 1 "limits: an agy that draws no panel: exit 1"
 grep -q 'panel was not read' $P/l3.err; check $? 0 "…and says so"
 FAKE_AGY_PANEL=$P/panel-used.txt AGENT_HUB_HOME=$P/no-hub-yet $B/agy-review limits --json > /dev/null; check "$?-$([ -e $P/no-hub-yet ] && echo made || echo none)" "0-none" "a machine with no hub home is not given one by a quota read"
+
+# ======== a panel cut by the deadline is never cached: a missing figure would pass the floor for ten minutes
+python3 - $PANEL $P/panel-claude5.txt <<'PY'
+import sys
+t = open(sys.argv[1], encoding="utf-8").read()
+open(sys.argv[2], "w", encoding="utf-8").write(t.replace("100.00%", "5.00%", 1))
+PY
+C=claude-opus-5-5-high
+rm -f $R/agy-limits.json; FAKE_AGY_PANEL=$P/panel-cut.txt FAKE_AGY_STAY=60 bounded 30 $B/agy-review check --model $C > $P/c.out 2>&1; check $? 0 "check's time runs out after the Gemini bars: the Claude figure is unknown"
+[ -e $R/agy-limits.json ]; check $? 1 "…and the cut panel is not cached"
+FAKE_AGY_PANEL=$P/panel-claude5.txt dry --model $C; rc=$?; check "$rc-$(grep -c 'Claude + GPT weekly quota left 5 %, below 20 %' $P/dry.err)" "3-1" "…so the next run reads the whole panel and refuses at 5 %"
+sed 's/99\.95%/5.00%/' $P/panel-cut.txt > $P/panel-cut-low.txt
+rm -f $R/agy-limits.json; FAKE_AGY_PANEL=$P/panel-cut-low.txt $B/agy-review check > $P/c.out 2>&1; check "$?-$([ -e $R/agy-limits.json ] && echo cached || echo not-cached)" "1-not-cached" "positive control: a low figure that a cut panel did show still counts for that answer"
+# a cache without the figure of the model's group (Delamain 1.0.30 kept cut panels) is read again
+old_cache '"gemini_weekly_remaining": 100.0, "claude_weekly_remaining": null, "argon_weekly_remaining": null'
+rm -f $FA/interactive.log; FAKE_AGY_PANEL=$P/panel-claude5.txt dry --model $C; rc=$?
+check "$rc-$(wc -l < $FA/interactive.log | tr -d ' ')" "3-1" "a fresh cache without the Claude figure: the panel is read again, and 5 % refuses"
+old_cache '"gemini_weekly_remaining": 100.0, "claude_weekly_remaining": null'
+rm -f $FA/interactive.log; FAKE_AGY_PANEL=$P/panel-claude5.txt dry; rc=$?
+check "$rc-$([ -e $FA/interactive.log ] && echo read || echo not-read)" "0-not-read" "…while a model whose figure the cache has uses the cache"
+
+# ======== the older panel: the standalone Argon had a quota of its own, and keeps being judged by it
+{ cat $T/fixtures/agy-models-1.5.21.txt; printf 'gemini-4-argon-high\tGemini 4 Argon (High)\n'; } > $P/models-old.txt
+sed 's/84\.12%/5.00%/' $P/panel-old.txt > $P/panel-old-argon5.txt
+A4=gemini-4-argon-high
+rm -f $R/agy-limits.json; export FAKE_AGY_MODELS=$P/models-old.txt FAKE_AGY_PANEL=$P/panel-old-argon5.txt
+dry --model $A4; rc=$?; check "$rc-$(grep -c 'Gemini 4 Argon weekly quota left 5 %, below 20 %' $P/dry.err)" "3-1" "Gemini 99.79 %, Argon 5 %: a run with the standalone Argon is refused by Argon's bar"
+$B/agy-review check --model $A4 > $P/c.out 2>&1; check $? 1 "…and check fails, read from the cache that run wrote"
+dry; check $? 0 "…another gemini model draws on the Gemini bar"
+dry --model gemini-pro-orchestrator-argon; check $? 0 "…so does Orchestrator (Argon)"
+check "$(AGENT_HUB_AGY_REVIEW_MODEL=$A4 $B/agy-review limits --json --from-file $P/panel-old-argon5.txt | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["review_weekly_remaining"], "argon_weekly_remaining" in d)')" "5.0 False" "…limits reports it as the review model's figure, under no key of Argon's"
+old_cache '"gemini_weekly_remaining": 100.0, "argon_weekly_remaining": 5.0'; dry --model $A4; check $? 3 "a 1.0.30 cache from that panel holds the standalone Argon back too"
+old_cache '"gemini_weekly_remaining": 100.0, "argon_weekly_remaining": null'; rm -f $FA/interactive.log
+FAKE_AGY_PANEL=$PANEL dry --model $A4; check "$?-$(wc -l < $FA/interactive.log | tr -d ' ')" "0-1" "…a 1.0.30 cache with no Argon figure is read again, and today's panel has the id in the Gemini group"
+unset FAKE_AGY_MODELS FAKE_AGY_PANEL
+
+# ======== limits never hands out the retired key, whatever wrote the cache
+old_cache '"gemini_weekly_remaining": 61.5, "argon_weekly_remaining": 5.0, "tier": "Google AI Pro"'
+check "$($B/agy-review limits --json --max-age 600 | python3 -c 'import json,sys; d=json.load(sys.stdin); print("argon_weekly_remaining" in d, d["gemini_weekly_remaining"], d["review_weekly_remaining"])')" "False 61.5 61.5" "limits --json from a 1.0.30 cache has no argon_weekly_remaining"
+rm -f $R/agy-limits.json
 
 # ======== a relative AGENT_HUB_AGY_BIN is made absolute where it is resolved, never run from the checkout or the home
 mkdir -p $P/relbin $CO/relbin $OWNER/relbin

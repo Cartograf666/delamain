@@ -25,12 +25,13 @@ run     starts one review in the background and prints `run: <dir>` and `model: 
 limits  agy has no headless quota command: this drives `agy` through a pty, opens /usage and parses the bars (~2 s),
         and keeps the answer in <hub home>/agy-limits.json; --max-age S returns that file while it is fresher than S.
         --from-file parses a saved panel instead (no agy, no cache). Exit 1 when the panel could not be read. The panel
-        has two groups, each with its own weekly and 5 h bars: Gemini (every gemini-* model) and Claude + GPT.
+        has two groups, each with its own weekly and 5 h bars: Gemini (every gemini-* model) and Claude + GPT (an older
+        panel had a third, for the standalone gemini-4-argon-* models). A panel cut by the deadline is not cached.
         `review_model` and `review_weekly_remaining` say what the configured review model has left.
 check   for a reviewer entry's `check`: exit 0 when agy is on PATH, the model is in `agy models` and the weekly quota of its
         group is not known to be below the threshold (a list or a quota that cannot be read is not a failure), else 1. The
-        list is read every time; the quota may come from the cache (max age 600 s). Both reads together are capped well
-        inside the hub's 10 s check timeout.
+        list is read every time; the quota may come from the cache (max age 600 s) when the cache has the figure of the
+        model's group. Both reads together are capped well inside the hub's 10 s check timeout.
 
 The review runs under its own HOME, <hub home>/agy-review-home, whose settings.json this tool rewrites on every run: only
 commands that cannot start another program are allowed (the sandbox leaves the network open, so the list is what stops
@@ -63,7 +64,8 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import hubcore as hc  # noqa: E402
 
 DEFAULT_MODEL = "gemini-4-neon-high"
-MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")     # a model id a user may pass
+CATALOG_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*(?<!:)")  # an id as `agy models` prints it, of any length
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 DEFAULT_MIN_LEFT = 20.0       # percent of a weekly quota a review needs: an Argon review took 6-13 % of Pro's week (Oct 2026)
 RESUMES = 2                   # how often a run that ended without an answer is continued
@@ -78,6 +80,9 @@ CHECK_BUDGET_S = 6.5          # both reads of `check` together, under the hub's 
 QUOTA_GROUPS = (("gemini-", "gemini_weekly_remaining", "Gemini"),
                 ("claude-", "claude_weekly_remaining", "Claude + GPT"),
                 ("gpt-", "claude_weekly_remaining", "Claude + GPT"))
+# The older /usage panel gave the standalone Argon a third group. Delamain 1.0.30 cached it under this key, which stays
+# inside the reading and the cache: `limits` never prints it.
+ARGON_KEY = "argon_weekly_remaining"
 MAX_BRIEF_BYTES = 400_000     # the brief travels in argv (-p); well under the OS limit for argv plus environment
 
 # Files of the owner's ~/.gemini that the review HOME links, so the review is signed in as the owner without sharing the
@@ -213,27 +218,57 @@ def resolve_model(given) -> tuple:
     return model, source
 
 
+def kill_tree(child) -> None:
+    """SIGKILL `child` and what it started (agy 1.5.21 runs `security`). It shares our process group (see list_models), so
+    there is no group of its own to signal: the descendants are found by parent pid, all of them before the first one dies
+    and is re-parented."""
+    try:  # by its full path: `run` may be called from the checkout, and PATH must not pick a program from there
+        words = subprocess.run(["/bin/ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True,
+                               timeout=2).stdout.split()
+        pairs = list(zip(map(int, words[::2]), map(int, words[1::2])))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pairs = []  # no `ps`: agy itself is still killed
+    doomed = [child.pid]
+    for parent in doomed:  # grows while it is walked
+        doomed += [pid for pid, ppid in pairs if ppid == parent]
+    for pid in doomed:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _exit_on_term(signum, frame) -> None:
+    raise SystemExit(128 + signum)  # unwinds, so that the `finally` on the way out runs
+
+
 def list_models(binary: str, timeout: float) -> tuple:
     """(ids, "") as `agy models` lists them (one `<id><TAB><label>` line each on stdout), or (None, why) when the list
     could not be read: agy failed, did not answer in time, or printed no such line. Output goes to files, so a child of
-    agy that keeps them open cannot hold the answer up; on the timeout agy's whole group is killed."""
+    agy that keeps them open cannot hold the answer up.
+
+    agy stays in OUR process group on purpose: the hub ends a `check` that overruns by killing its group with SIGKILL,
+    which no handler here could pass on to a group of agy's own. On our own timeout, and on a SIGTERM sent to this
+    process alone, agy and everything it started are killed (kill_tree)."""
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        before = signal.signal(signal.SIGTERM, _exit_on_term)
+        child = None
         try:
             child = subprocess.Popen([binary, "models"], stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                     cwd=Path.home(), start_new_session=True)  # never from the checkout, like the probe
+                                     cwd=Path.home())  # never from the checkout, like the probe
+            rc = child.wait(timeout=timeout)
         except OSError as e:
             return None, f"`agy models` could not be started: {e}"
-        try:
-            rc = child.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             return None, f"`agy models` did not answer within {timeout:g} s"
         finally:
-            if child.returncode is None:
-                _signal_group(child, signal.SIGKILL)
+            if child is not None and child.returncode is None:
+                kill_tree(child)
                 try:
                     child.wait(timeout=1)  # a killed agy can linger: never block on it
                 except subprocess.TimeoutExpired:
                     pass
+            signal.signal(signal.SIGTERM, before or signal.SIG_DFL)
         out.seek(0)
         err.seek(0)
         listed = out.read().decode("utf-8", "replace")
@@ -243,7 +278,7 @@ def list_models(binary: str, timeout: float) -> tuple:
     ids: list = []
     for line in listed.splitlines():
         first, tab, _label = line.partition("\t")
-        if tab and MODEL_RE.fullmatch(first.strip()):
+        if tab and CATALOG_ID.fullmatch(first.strip()):
             ids.append(first.strip())
     return (ids, "") if ids else (None, "`agy models` listed no model ids")
 
@@ -254,16 +289,25 @@ def not_listed(model: str, source: str, ids: list) -> str:
     return f"model {model} (from {source}) is not in `agy models`; available gemini ids: {there}"
 
 
-def quota_group(model: str):
-    """(key in a quota reading, name) of the /usage group that serves `model`, or None for a family with no known group."""
+def quota_group(model: str, reading=None):
+    """(key in a quota reading, name) of the /usage group that serves `model`, or None for a family with no known group.
+    A reading with the older panel's third group serves the standalone Argon from it (Orchestrator (Argon) never was)."""
+    if reading and model.startswith("gemini-4-argon-") and ARGON_KEY in reading:
+        return ARGON_KEY, "Gemini 4 Argon"
     for prefix, key, name in QUOTA_GROUPS:
         if model.startswith(prefix):
             return key, name
     return None
 
 
-def quota_text(model: str, left) -> str:
-    group = quota_group(model)
+def group_left(model: str, reading: dict):
+    """The weekly percent left that `reading` has for the group of `model`, or None."""
+    group = quota_group(model, reading)
+    return pct(reading.get(group[0])) if group else None
+
+
+def quota_text(model: str, left, reading=None) -> str:
+    group = quota_group(model, reading)
     if group is None:
         return f"weekly quota left unknown (no /usage group is known for {model})"
     return f"{group[1]} weekly quota left " + (f"{left:g} %" if left is not None else "unknown")
@@ -381,14 +425,17 @@ def parse(text: str) -> dict:
         found = re.search(name + r"(.*?)(?:" + following + r"|$)", flat, re.S)
         return found.group(1) if found else ""
 
-    # "GEMINI 4 ARGON" was a third group until the model left the panel: its bars must not pass for Claude's
+    # "GEMINI 4 ARGON" is the older panel's third group: its bars must not pass for Claude's
     gemini = _windows(section("GEMINI MODELS", "CLAUDE AND GPT MODELS|GEMINI 4 ARGON|Within each group"))
     claude = _windows(section("CLAUDE AND GPT MODELS", "GEMINI 4 ARGON|Within each group"))
     tier = re.search(r"\(Google AI [A-Za-z]+\)", flat)
-    return {"gemini_weekly_remaining": gemini.get("weekly"), "gemini_5h_remaining": gemini.get("5h"),
-            "claude_weekly_remaining": claude.get("weekly"), "claude_5h_remaining": claude.get("5h"),
-            "seen_at": int(time.time()),
-            "tier": tier.group(0).strip("()") if tier else None}
+    reading = {"gemini_weekly_remaining": gemini.get("weekly"), "gemini_5h_remaining": gemini.get("5h"),
+               "claude_weekly_remaining": claude.get("weekly"), "claude_5h_remaining": claude.get("5h"),
+               "seen_at": int(time.time()),
+               "tier": tier.group(0).strip("()") if tier else None}
+    if "GEMINI 4 ARGON" in flat:
+        reading[ARGON_KEY] = _windows(section("GEMINI 4 ARGON", "Within each group")).get("weekly")
+    return reading
 
 
 def read_cache(max_age: float):
@@ -420,6 +467,8 @@ def get_limits(max_age, timeout: float):
     if "GEMINI MODELS" not in text:
         return None
     data = parse(text)
+    if not _panel_complete(text):
+        return data  # cut by the deadline: good for this answer; cached, a missing figure would outlive it by ten minutes
     try:
         if hc.root().is_dir():
             hc.atomic_write(cache_path(), json.dumps(data))
@@ -428,17 +477,19 @@ def get_limits(max_age, timeout: float):
     return data
 
 
-def weekly_left(model: str, max_age, timeout: float):
-    """The weekly percent left of the group that serves `model`, or None when it is unknown. A cache written before the
-    Argon group left the panel has the same group keys; its argon_weekly_remaining is not read."""
-    group = quota_group(model)
-    if group is None:
-        return None
+def weekly_left(model: str, max_age: float, timeout: float) -> tuple:
+    """(the weekly percent left of the group that serves `model`, or None when it is unknown; the reading it came from, or
+    None). A cached reading answers only when it has that figure: one without it (Delamain 1.0.30 cached cut panels) is
+    read again."""
+    if quota_group(model) is None:
+        return None, None
     try:
-        data = get_limits(max_age, timeout)
+        data = read_cache(max_age)
+        if data is None or group_left(model, data) is None:
+            data = get_limits(None, timeout)
+        return (group_left(model, data), data) if data is not None else (None, None)
     except Exception:  # noqa: BLE001 — whatever goes wrong while reading the quota, it is unknown, not a refusal
-        return None
-    return pct(data.get(group[0])) if isinstance(data, dict) else None
+        return None, None
 
 
 def cmd_limits(args) -> int:
@@ -453,9 +504,11 @@ def cmd_limits(args) -> int:
             say("the /usage panel was not read (agy missing, not signed in, or no panel within "
                 f"{PROBE_S:g} s)")
             return 1
-    model = configured_model()[0]  # added to the answer, never to the cache: the reading is the same for every model
-    group = quota_group(model)
-    data = dict(data, review_model=model, review_weekly_remaining=pct(data.get(group[0])) if group else None)
+    model = configured_model()[0]
+    left = group_left(model, data)
+    summary = quota_text(model, left, data)  # before ARGON_KEY goes: it tells whose figure this is
+    data = {k: v for k, v in data.items() if k != ARGON_KEY}
+    data.update(review_model=model, review_weekly_remaining=left)  # in the answer only: the cache serves every model
     if args.json:
         print(json.dumps(data))
         return 0
@@ -465,7 +518,7 @@ def cmd_limits(args) -> int:
     print(f"  Gemini, weekly / 5 h: {show(data.get('gemini_weekly_remaining'))} / {show(data.get('gemini_5h_remaining'))}")
     print(f"  Claude + GPT, weekly / 5 h: {show(data.get('claude_weekly_remaining'))} / "
           f"{show(data.get('claude_5h_remaining'))}")
-    print(f"  review model {model}: {quota_text(model, data['review_weekly_remaining'])}")
+    print(f"  review model {model}: {summary}")
     return 0
 
 
@@ -481,12 +534,13 @@ def cmd_check(args) -> int:
     if ids is not None and model not in ids:
         print(not_listed(model, source, ids))
         return 1
-    left = weekly_left(model, CACHE_MAX_AGE_S, max(0.5, min(CHECK_PROBE_S, end - time.monotonic())))
+    left, reading = weekly_left(model, CACHE_MAX_AGE_S, max(0.5, min(CHECK_PROBE_S, end - time.monotonic())))
+    quota = quota_text(model, left, reading)
     if left is not None and left < threshold:
-        print(f"{quota_text(model, left)}, below {threshold:g} %")
+        print(f"{quota}, below {threshold:g} %")
         return 1
     listed = f"model {model} listed" if ids is not None else f"model {model} not verified (not a refusal): {why}"
-    print(f"agy at {binary}; {listed}; {quota_text(model, left)}" + ("" if left is not None else " (not a refusal)"))
+    print(f"agy at {binary}; {listed}; {quota}" + ("" if left is not None else " (not a refusal)"))
     return 0
 
 
@@ -662,10 +716,11 @@ def cmd_run(args) -> int:
         say(f"model {model} not verified (not a refusal): {why}")
     elif model not in ids:
         return refuse(not_listed(model, source, ids))
-    left = weekly_left(model, CACHE_MAX_AGE_S, PROBE_S) if threshold > 0 else None
-    say(f"{quota_text(model, left)} (threshold {threshold:g} %)")
+    left, reading = weekly_left(model, CACHE_MAX_AGE_S, PROBE_S) if threshold > 0 else (None, None)
+    quota = quota_text(model, left, reading)
+    say(f"{quota} (threshold {threshold:g} %)")
     if left is not None and left < threshold:
-        return refuse(f"{quota_text(model, left)}, below {threshold:g} %")
+        return refuse(f"{quota}, below {threshold:g} %")
     home = prepare_home(checkout, extra)
     run = new_run_dir(name)
     (run / "brief.md").write_text(text.rstrip("\n") + "\n" + FOOTER, encoding="utf-8")

@@ -11,10 +11,17 @@
     ids. An `agy models` that cannot be read (no network, not signed in) is not a refusal, and the output says so.
     `check` takes `--model`.
   - The floor (`--min-left`, `AGENT_HUB_AGY_REVIEW_MIN_LEFT`) applies to the weekly bar of the `/usage` group that serves
-    the model: Gemini for `gemini-*`, Claude + GPT for `claude-*` and `gpt-*`.
-  - `limits --json` no longer has `argon_weekly_remaining`. The new model-neutral keys are `review_model` and
-    `review_weekly_remaining` (the weekly figure of that model's group; added to the answer, not cached). An
-    `agy-limits.json` written by 1.0.30 or earlier is still read, and its `argon_weekly_remaining` is ignored.
+    the model: Gemini for `gemini-*`, Claude + GPT for `claude-*` and `gpt-*`. The older panel with a third group is
+    still read, and there a standalone `gemini-4-argon-*` model is judged by the Argon group's bar.
+  - `limits --json` no longer has `argon_weekly_remaining`, also when it answers from an older cache. The new
+    model-neutral keys are `review_model` and `review_weekly_remaining` (the weekly figure of that model's group; added
+    to the answer, not cached). An `agy-limits.json` written by 1.0.30 or earlier is still read; its Argon figure counts
+    only for a standalone `gemini-4-argon-*` model.
+  - A `/usage` panel cut off by the time limit is no longer cached, and a cached reading without the figure of the
+    model's group is read again: before, a missing figure passed the floor for ten minutes.
+  - `agy models` ids of any length are read; the 64-character limit applies only to the id you pass.
+  - A `check` that the hub kills at its timeout takes `agy models` with it, because agy stays in the caller's process
+    group. On its own timeout, or on a `SIGTERM` sent to it alone, `agy-review` kills `agy models` and what it started.
   - The `/usage` reader no longer waits for the Argon group, which left the panel: every read lasted until its deadline
     (25 s for `limits` and `run`, 4 s for `check`). It now ends when the panel is drawn.
 

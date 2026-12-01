@@ -290,7 +290,10 @@ prints no id (no network, not signed in) is *unknown*, not a refusal.
 
 **The quota.** agy's `/usage` panel has two groups, each with a weekly and a 5-hour bar: Gemini (every `gemini-*` model)
 and Claude + GPT (`claude-*`, `gpt-*`). The floor applies to the weekly bar of the group that serves the selected model;
-for a model of another family the quota is unknown.
+for a model of another family the quota is unknown. An older panel had a third group, for the standalone Argon: where it
+is drawn, a `gemini-4-argon-*` model is judged by that bar (`gemini-pro-orchestrator-argon` stays in the Gemini group). A
+panel cut off by the time limit counts for the answer it was read for and is not cached, and a cached reading that lacks
+the figure of the model's group is read again.
 
 `agy-review run --cwd <checkout> --brief <file> [--model M] [--name N] [--add-dir D]... [--min-left PCT] [--stage S]`
 starts the review detached and prints `run: <dir>` (`<hub home>/agy-runs/<name>-<time>`), `model: <id>` and, once the
