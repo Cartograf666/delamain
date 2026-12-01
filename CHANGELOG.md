@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **`agy-review` works with the models agy offers now, and `check` no longer passes a reviewer whose model is gone.**
+  agy 1.5.21 lists no standalone Gemini 4 Argon, the old default: a review started with it failed in the background,
+  while `agy-review check` exited 0.
+  - The default model is `gemini-4-neon-high`; `--model` and `AGENT_HUB_AGY_REVIEW_MODEL` still win.
+  - `run` (with `--dry-run` too) and `check` look the model up in `agy models`. For an id that is not listed, `run`
+    refuses (exit 3) before it creates anything and `check` exits 1; the message names the model and lists the gemini
+    ids. An `agy models` that cannot be read (no network, not signed in) is not a refusal, and the output says so.
+    `check` takes `--model`.
+  - The floor (`--min-left`, `AGENT_HUB_AGY_REVIEW_MIN_LEFT`) applies to the weekly bar of the `/usage` group that serves
+    the model: Gemini for `gemini-*`, Claude + GPT for `claude-*` and `gpt-*`.
+  - `limits --json` no longer has `argon_weekly_remaining`. The new model-neutral keys are `review_model` and
+    `review_weekly_remaining` (the weekly figure of that model's group; added to the answer, not cached). An
+    `agy-limits.json` written by 1.0.30 or earlier is still read, and its `argon_weekly_remaining` is ignored.
+  - The `/usage` reader no longer waits for the Argon group, which left the panel: every read lasted until its deadline
+    (25 s for `limits` and `run`, 4 s for `check`). It now ends when the panel is drawn.
+
 ## 1.0.30 — 2026-11-30
 
 - Bind an `await` to a task and a pull or merge request to record first-attempt CI evidence from GitHub
@@ -575,7 +591,7 @@
   `/usage` panel through a pty, and `agy-review check` is the availability test for a reviewer entry (agy installed,
   Argon's weekly quota not known to be below 20 %). New hub-wide settings `AGENT_HUB_AGY_BIN`,
   `AGENT_HUB_AGY_REVIEW_MODEL` and `AGENT_HUB_AGY_REVIEW_MIN_LEFT`. A ready config entry and the design are in
-  [docs/reviewers.md](docs/reviewers.md#the-bundled-argon-reviewer-agy-review). Verified on macOS with agy 1.4.0; Linux is
+  [docs/reviewers.md](docs/reviewers.md#the-bundled-antigravity-reviewer-agy-review). Verified on macOS with agy 1.4.0; Linux is
   untested. Tests use a stand-in `agy` (`tests/fake_agy.py`).
 
 - **An optional second opinion from another vendor: `hub reviewer --second`.** The rule "a `risky` change gets the same

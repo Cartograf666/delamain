@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Antigravity CLI (agy) stand-in for tests/t_agy_review.sh: no model, no network.
+"""Antigravity CLI (agy) stand-in for tests/t_agy_review.sh and t_reviewers_second.sh: no model, no network.
+
+`models`: appends its working directory to $FAKE_AGY_DIR/models.log and prints $FAKE_AGY_MODELS (default
+fixtures/agy-models-1.5.21.txt, what agy 1.5.21 printed), with the header on stderr as the real one does. With
+$FAKE_AGY_MODELS_EXIT it fails the way the real one does with no network (nothing on stdout, that exit code); with
+$FAKE_AGY_HANG it sits there.
 
 Headless (`-p`): appends one record per call to $FAKE_AGY_DIR/calls.jsonl (argv, HOME, cwd and the settings.json the call
 sees under that HOME, and its PATH, HOME and GIT_* variables) and answers with entry N of the list in $FAKE_AGY_DIR/scenario.json (the last entry once the list is
 used up): {"json": {...agy's JSON...}, "exit": 0, "sleep": 0, "raw": "text printed instead of the JSON",
 "ignore_term": true (ignores SIGTERM)}.
 Interactive (no `-p`): appends to interactive.log and draws what the real CLI draws for /usage, read from
-$FAKE_AGY_PANEL (a file; without it the stand-in exits at once, which is how agy looks when it cannot be read); with
-$FAKE_AGY_HANG it prints nothing and sits there.
+$FAKE_AGY_PANEL (a file; without it the stand-in exits at once, which is how agy looks when it cannot be read) and stays
+up for $FAKE_AGY_STAY seconds (default 0.3; the real one stays until it is killed); with $FAKE_AGY_HANG it prints nothing
+and sits there.
 """
 import json
 import os
@@ -18,6 +24,20 @@ from pathlib import Path
 
 state = Path(os.environ["FAKE_AGY_DIR"])
 args = sys.argv[1:]
+
+if args == ["models"]:
+    with open(state / "models.log", "a") as log:
+        log.write(os.getcwd() + "\n")
+    print("Fetching available models...", file=sys.stderr, flush=True)
+    if os.environ.get("FAKE_AGY_HANG"):
+        time.sleep(300)
+        sys.exit(0)
+    if os.environ.get("FAKE_AGY_MODELS_EXIT"):
+        print("Error: timed out waiting for available models", file=sys.stderr)
+        sys.exit(int(os.environ["FAKE_AGY_MODELS_EXIT"]))
+    listing = os.environ.get("FAKE_AGY_MODELS") or Path(__file__).resolve().parent / "fixtures" / "agy-models-1.5.21.txt"
+    sys.stdout.write(Path(listing).read_text())
+    sys.exit(0)
 
 if "-p" not in args:
     with open(state / "interactive.log", "a") as log:
@@ -39,7 +59,7 @@ if "-p" not in args:
     # the panel is drawn with colours and a bar glyph, as the real one is
     sys.stdout.write("\x1b[38;5;39m" + Path(panel).read_text().replace("███", "\x1b[32m███\x1b[0m") + "\x1b[0m\n")
     sys.stdout.flush()
-    time.sleep(0.3)
+    time.sleep(float(os.environ.get("FAKE_AGY_STAY", "0.3")))
     sys.exit(0)
 
 calls = state / "calls.jsonl"

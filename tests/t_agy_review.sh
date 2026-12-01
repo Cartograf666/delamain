@@ -12,8 +12,11 @@ echo id > $OWNER/.gemini/antigravity-cli/installation_id
 cp $OWNER/.gemini/antigravity-cli/settings.json $P/sentinel.copy
 echo 'BRIEF-MARKER review the diff' > $P/brief.md
 chmod +x $T/fake_agy.py
-export HOME=$OWNER AGENT_HUB_AGY_BIN=$T/fake_agy.py FAKE_AGY_DIR=$FA
-unset AGENT_HUB_AGY_REVIEW_MODEL AGENT_HUB_AGY_REVIEW_MIN_LEFT FAKE_AGY_PANEL FAKE_AGY_HANG
+mkdir -p $P/stubbin; ln -s $T/fake_agy.py $P/stubbin/agy   # `agy` on PATH is the stand-in too: the real one is never run
+export HOME=$OWNER AGENT_HUB_AGY_BIN=$T/fake_agy.py FAKE_AGY_DIR=$FA PATH=$P/stubbin:$PATH
+unset AGENT_HUB_AGY_REVIEW_MODEL AGENT_HUB_AGY_REVIEW_MIN_LEFT FAKE_AGY_PANEL FAKE_AGY_HANG FAKE_AGY_STAY FAKE_AGY_MODELS FAKE_AGY_MODELS_EXIT
+PANEL=$T/fixtures/agy-usage-panel-1.5.21.txt   # what agy 1.5.21 drew for /usage (the account's address replaced)
+check "$(command -v agy)" "$P/stubbin/agy" "the agy on PATH is the stand-in"
 COREAL=$(cd $CO && pwd -P); EXREAL=$(cd $EX && pwd -P); RH=$R/agy-review-home
 
 scn(){ printf '%s' "$1" > $FA/scenario.json; rm -f $FA/calls.jsonl; }
@@ -25,14 +28,17 @@ waitrc(){ local i; for i in $(seq 1 ${2:-300}); do [ -e $1/rc ] && return 0; sle
 runit(){ $B/agy-review run --cwd $CO --brief $P/brief.md --name t "$@" > $P/run.out 2> $P/run.err; local rc=$?
   RUN=$(sed -n 's/^run: //p' $P/run.out); [ $rc = 0 ] || return $rc; waitrc $RUN; }
 dry(){ $B/agy-review run --cwd $CO --brief $P/brief.md --name dry --dry-run "$@" > $P/dry.out 2> $P/dry.err; }
-seed(){ python3 -c 'import json,sys,time; json.dump({"argon_weekly_remaining": float(sys.argv[1]), "gemini_weekly_remaining": 100.0, "seen_at": int(time.time()) - int(sys.argv[2])}, open(sys.argv[3], "w"))' "$1" "${2:-0}" $R/agy-limits.json; }
+# seed GEMINI [AGE_S] [CLAUDE]: a cached quota reading with those weekly percentages
+seed(){ python3 -c 'import json,sys,time; json.dump({"gemini_weekly_remaining": float(sys.argv[1]), "claude_weekly_remaining": float(sys.argv[3]), "seen_at": int(time.time()) - int(sys.argv[2])}, open(sys.argv[4], "w"))' "$1" "${2:-0}" "${3:-100}" $R/agy-limits.json; }
+# old_cache JSON-FIELDS: a fresh agy-limits.json as Delamain up to 1.0.30 wrote it
+old_cache(){ printf '{%s, "seen_at": %s}\n' "$1" "$(date +%s)" > $R/agy-limits.json; }
 OK='{"conversation_id": "c1", "status": "SUCCESS", "response": "REVIEW TEXT: verdict merge", "duration_seconds": 4.5, "usage": {"input_tokens": 100, "output_tokens": 20, "thinking_tokens": 5, "cache_read_tokens": 7, "total_tokens": 132}}'
 
 # ======== a normal run
 scn "[{\"sleep\": 1, \"json\": $OK}]"
 t0=$(date +%s); runit --add-dir $EX; rc=$?; t1=$(date +%s)
 check $rc 0 "run: starts a review and it finishes"
-grep -q "^run: $R/agy-runs/t-[0-9]\{8\}-[0-9]\{6\}$" $P/run.out && grep -q '^model: gemini-4-argon-high$' $P/run.out; check $? 0 "run prints the run dir under the hub home and the default model"
+grep -q "^run: $R/agy-runs/t-[0-9]\{8\}-[0-9]\{6\}$" $P/run.out && grep -q '^model: gemini-4-neon-high$' $P/run.out; check $? 0 "run prints the run dir under the hub home and the default model"
 check "$(cat $RUN/rc)" 0 "rc is 0 when a review was produced"
 check "$(wc -c < $RUN/rc | tr -d ' ')" 2 "rc is the digit and a newline, so jwait --file delivers it at once"
 check "$(cat $RUN/final.md)" "REVIEW TEXT: verdict merge" "final.md is the review"
@@ -40,7 +46,7 @@ check "$(jf $RUN/usage.json 'd["attempts"]')-$(jf $RUN/usage.json 'd["conversati
 check "$(jf $RUN/usage.json 'd["denied_actions"]')" "[]" "usage.json: denied actions (none here)"
 [ -f $RUN/pid ] && [ -f $RUN/stderr.log ] && [ -f $RUN/out-0.json ]; check $? 0 "pid, stderr.log and out-0.json are there"
 grep -q 'BRIEF-MARKER review the diff' $RUN/brief.md && grep -q 'Read-only (added by agy-review)' $RUN/brief.md; check $? 0 "brief.md is the brief plus the read-only footer"
-check "$(jf $RUN/meta 'd["model"]')-$(jf $RUN/meta 'd["cwd"]' | sed "s|$COREAL|CO|")" "gemini-4-argon-high-CO" "meta records the model and the checkout"
+check "$(jf $RUN/meta 'd["model"]')-$(jf $RUN/meta 'd["cwd"]' | sed "s|$COREAL|CO|")" "gemini-4-neon-high-CO" "meta records the model and the checkout"
 # rc is written last: when it shows up, final.md and usage.json are already there, and they are older
 scn "[{\"sleep\": 1, \"json\": $OK}]"
 python3 -I - $B/agy-review $CO $P/brief.md > $P/order.out <<'PY'
@@ -69,7 +75,7 @@ runit --add-dir $EX; check "$(cat $RUN/rc)" 0 "second normal run"
 check "$(call 0 '"--sandbox" in c["argv"]')" True "agy runs with --sandbox"
 check "$(call 0 '"--dangerously-skip-permissions" in c["argv"]')" False "…never with --dangerously-skip-permissions"
 check "$(grep -c 'dangerously' $FA/calls.jsonl)" 0 "…in any call"
-check "$(call 0 'c["argv"][c["argv"].index("--model")+1]')" gemini-4-argon-high "--model is the default Argon"
+check "$(call 0 'c["argv"][c["argv"].index("--model")+1]')" gemini-4-neon-high "--model is the default, Neon High"
 check "$(call 0 'c["argv"][c["argv"].index("--output-format")+1]')-$(call 0 'c["argv"][c["argv"].index("--print-timeout")+1]')" json-45m "--output-format json, --print-timeout 45m"
 check "$(call 0 'c["argv"][c["argv"].index("--add-dir")+1]' | sed "s|$EXREAL|EX|")" EX "--add-dir is passed through"
 check "$(call 0 '"BRIEF-MARKER" in c["argv"][c["argv"].index("-p")+1] and "Read-only (added by agy-review)" in c["argv"][c["argv"].index("-p")+1]')" True "-p is the brief with the footer"
@@ -122,7 +128,7 @@ dry; check $? 0 "dry-run: exit 0"
 grep -q '^DRY-RUN: nothing started$' $P/dry.out && grep -q '^run: ' $P/dry.out; check $? 0 "…names the run and says nothing started"
 D=$(sed -n 's/^run: //p' $P/dry.out)
 [ -f $D/brief.md ] && [ -f $D/meta ] && [ ! -e $D/pid ] && [ ! -e $D/rc ]; check $? 0 "…brief.md and meta exist, pid and rc do not"
-check "$(ncalls)" 0 "…agy was not called"
+check "$(ncalls)" 0 "…no agy review was started"
 
 # ======== resumes
 scn '[{"json": {"conversation_id": "c9", "status": "SUCCESS", "response": "", "denied_actions": [{"action": "python3 x.py", "display_name": "python3 x.py"}], "duration_seconds": 1.5, "usage": {"input_tokens": 10, "total_tokens": 10}}}, {"json": {"conversation_id": "c9", "status": "SUCCESS", "response": "ANSWER AFTER RESUME", "duration_seconds": 2, "usage": {"input_tokens": 20, "total_tokens": 25}}}]'
@@ -178,7 +184,7 @@ check "$(cat $NS_RUN/rc)-$(ncalls)-$(jf $NS_RUN/usage.json 'd["attempts"]')" "14
 rm -rf $R/s1; scn "[{\"json\": $OK}]"
 runit --stage s1; check "$(cat $RUN/rc)" 0 "run --stage: finishes"
 J=$(journal s1)
-grep -q "^- [0-9:]* \[agy-review\] agy-review t started: model gemini-4-argon-high, run $RUN — wait for $RUN/rc$" $J; check $? 0 "a stage gets a start line…"
+grep -q "^- [0-9:]* \[agy-review\] agy-review t started: model gemini-4-neon-high, run $RUN — wait for $RUN/rc$" $J; check $? 0 "a stage gets a start line…"
 grep -q "^- [0-9:]* \[agy-review\] REVIEWED $RUN/final.md — rc 0$" $J; check $? 0 "…and, last, REVIEWED <run>/final.md — rc 0"
 check "$(grep -c 'started' $J)-$(grep -c REVIEWED $J)" "1-1" "…one line each"
 grep -v REVIEWED $J | grep -qE '\b(MERGED|STOP|DONE|BLOCKED|EXIT|QUESTION|ENDED|REVIEWED|GRILLED)\b'; check $? 1 "negative: the start line carries no status word that would wake the hub early"
@@ -305,13 +311,56 @@ $B/agy-review frobnicate > /dev/null 2>&1; check $? 2 "an unknown subcommand: ex
 $B/agy-review --help | grep -q 'agy-review check'; check $? 0 "--help describes the tool"
 
 # ======== model
-dry; check "$(sed -n 's/^model: //p' $P/dry.out)" gemini-4-argon-high "model: the default"
-dry --model gemini-4-argon-low; check "$(sed -n 's/^model: //p' $P/dry.out)" gemini-4-argon-low "model: --model"
-AGENT_HUB_AGY_REVIEW_MODEL=gemini-4-argon-medium dry; check "$(sed -n 's/^model: //p' $P/dry.out)" gemini-4-argon-medium "model: AGENT_HUB_AGY_REVIEW_MODEL"
-AGENT_HUB_AGY_REVIEW_MODEL=gemini-4-argon-medium dry --model other-1; check "$(sed -n 's/^model: //p' $P/dry.out)" other-1 "model: --model wins over the setting"
-echo '{"AGENT_HUB_AGY_REVIEW_MODEL": "from-config"}' > $R/config.json; dry
-check "$(sed -n 's/^model: //p' $P/dry.out)-$(grep -c 'not a setting' $P/dry.err)" "from-config-0" "model: the hub home's config.json sets it too"
+dry; check "$(sed -n 's/^model: //p' $P/dry.out)" gemini-4-neon-high "model: the default"
+dry --model gemini-4-neon-low; check "$(sed -n 's/^model: //p' $P/dry.out)" gemini-4-neon-low "model: --model"
+AGENT_HUB_AGY_REVIEW_MODEL=gemini-4-neon-medium dry; check "$(sed -n 's/^model: //p' $P/dry.out)" gemini-4-neon-medium "model: AGENT_HUB_AGY_REVIEW_MODEL"
+AGENT_HUB_AGY_REVIEW_MODEL=gemini-4-neon-medium dry --model gemini-4-carbon-high; check "$(sed -n 's/^model: //p' $P/dry.out)" gemini-4-carbon-high "model: --model wins over the setting"
+echo '{"AGENT_HUB_AGY_REVIEW_MODEL": "gemini-4-hydrogen-high"}' > $R/config.json; dry
+check "$(sed -n 's/^model: //p' $P/dry.out)-$(grep -c 'not a setting' $P/dry.err)" "gemini-4-hydrogen-high-0" "model: the hub home's config.json sets it too"
 rm $R/config.json
+
+# ======== the model must be in `agy models`: agy refuses any other id at launch, in the background
+GONE=gemini-4-argon-high   # the former default, which agy 1.5.21 no longer lists
+rm -rf $R/agy-runs $R/agy-review-home $R/s6; rm -f $R/agy-limits.json; scn "[{\"json\": $OK}]"
+$B/agy-review run --cwd $CO --brief $P/brief.md --model $GONE --stage s6 > $P/um.out 2> $P/um.err; check $? 3 "an unknown model is refused by run"
+grep -q "refused — model $GONE (from --model) is not in \`agy models\`; available gemini ids: .*gemini-4-neon-high" $P/um.err; check $? 0 "…the line names the model and lists the gemini ids there are"
+check "$(grep -o 'gemini-4-[a-z]*-[a-z]*' $P/um.err | sort -u | wc -l | tr -d ' ')-$(grep -c 'claude-' $P/um.err)" "12-0" "…all of them (11 and the one asked for), and no Claude id"
+check "$([ -e $R/agy-runs ] || [ -e $R/agy-review-home ] || [ -e $R/agy-limits.json ] || [ -e "$(journal s6)" ] && echo made || echo nothing)-$(ncalls)" "nothing-0" "…before anything is created: no run dir, review home, quota cache or journal line, and no agy review"
+dry --model $GONE; check $? 3 "…dry-run refuses it too"
+AGENT_HUB_AGY_REVIEW_MODEL=$GONE dry; rc=$?
+check "$rc-$(grep -c "model $GONE (from AGENT_HUB_AGY_REVIEW_MODEL)" $P/dry.err)" "3-1" "a stale AGENT_HUB_AGY_REVIEW_MODEL is refused, and named as the source"
+dry --model $GONE --min-left 0; check $? 3 "--min-left 0 switches the quota guard off, not the model check"
+seed 100; $B/agy-review check --model $GONE > $P/c.out 2>&1; check $? 1 "an unknown model fails check, whatever the quota"
+grep -q "^model $GONE (from --model) is not in \`agy models\`; available gemini ids: .*gemini-4-neon-high" $P/c.out; check $? 0 "…and check says the same"
+AGENT_HUB_AGY_REVIEW_MODEL=$GONE $B/agy-review check > /dev/null 2>&1; check $? 1 "check fails on a stale AGENT_HUB_AGY_REVIEW_MODEL"
+grep -v '^gemini-4-neon-high' $T/fixtures/agy-models-1.5.21.txt > $P/models-no-default.txt
+FAKE_AGY_MODELS=$P/models-no-default.txt dry; rc=$?
+check "$rc-$(grep -c 'model gemini-4-neon-high (from the default) is not in' $P/dry.err)" "3-1" "the default itself leaving the list is refused by run"
+FAKE_AGY_MODELS=$P/models-no-default.txt $B/agy-review check > /dev/null 2>&1; check $? 1 "…and fails check"
+printf 'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n' > $P/models-claude-only.txt
+FAKE_AGY_MODELS=$P/models-claude-only.txt dry; grep -q 'available gemini ids: none (the list has: claude-sonnet-5-5-high)' $P/dry.err; check $? 0 "a list with no gemini id says so and shows what it has"
+rm -f $R/agy-limits.json; $B/agy-review check > $P/c.out 2>&1; check "$?-$(grep -c 'model gemini-4-neon-high listed' $P/c.out)" "0-1" "positive control: a listed model passes check, which says it is listed"
+dry --model claude-opus-5-5-high; check $? 0 "positive control: a listed Claude model is accepted"
+rm -f $FA/models.log; dry; check "$(tail -1 $FA/models.log)" "$(cd $OWNER && pwd -P)" "the list is asked for from the home directory, never from the checkout"
+rm -f $FA/models.log; $B/agy-review check > /dev/null; $B/agy-review check > /dev/null
+check "$(wc -l < $FA/models.log | tr -d ' ')" 2 "check reads the list every time: a model that left is not kept green by a cache"
+
+# ======== `agy models` that cannot be read (no network, not signed in) is unknown, not a refusal
+seed 80
+FAKE_AGY_MODELS_EXIT=1 $B/agy-review check > $P/c.out 2>&1; check $? 0 "agy models unavailable: check is not a refusal"
+grep -q 'model gemini-4-neon-high not verified (not a refusal): `agy models` exited 1: Error: timed out waiting for available models' $P/c.out; check $? 0 "…and says that the model was not verified, and why"
+FAKE_AGY_MODELS_EXIT=1 dry; rc=$?
+check "$rc-$(grep -c 'model gemini-4-neon-high not verified (not a refusal): `agy models` exited 1' $P/dry.err)" "0-1" "…dry-run goes on and says so"
+FAKE_AGY_MODELS_EXIT=1 dry --model $GONE; check $? 0 "…an id nobody can check is not refused"
+scn "[{\"json\": $OK}]"; FAKE_AGY_MODELS_EXIT=1 runit; check "$(cat $RUN/rc 2>/dev/null)-$(ncalls)" "0-1" "…and a review starts and finishes"
+printf 'Please sign in to continue.\nVisit the page and paste the code\n' > $P/models-notice.txt
+FAKE_AGY_MODELS=$P/models-notice.txt $B/agy-review check > $P/c.out 2>&1; check "$?-$(grep -c 'listed no model ids' $P/c.out)" "0-1" "a notice with exit 0 and no id line is unknown too, not a list without the model"
+: > $P/models-empty.txt
+FAKE_AGY_MODELS=$P/models-empty.txt dry; rc=$?; check "$rc-$(grep -c 'listed no model ids' $P/dry.err)" "0-1" "…so is empty output"
+rm -f $R/agy-limits.json; t0=$(date +%s); FAKE_AGY_HANG=1 bounded 30 $B/agy-review check > $P/c.out 2>&1; rc=$?; t1=$(date +%s)
+check "$rc-$(grep -c 'did not answer within 4 s' $P/c.out)" "0-1" "check with an agy that hangs on the list and the quota: unknown, exit 0"
+[ $((t1 - t0)) -lt 10 ]; check $? 0 "…both reads together end inside the hub's 10 s check timeout (took $((t1 - t0)) s)"
+rm -f $R/agy-limits.json
 
 # ======== quota: a known low quota refuses, an unknown one does not
 rm -rf $R/agy-runs; seed 5
@@ -330,6 +379,24 @@ seed 5 7200; dry; check $? 0 "a reading two hours old is unknown, not a refusal"
 grep -q 'unknown' $P/dry.err; check $? 0 "…and the run says the quota is unknown"
 rm -f $R/agy-limits.json; dry; check $? 0 "no reading at all (agy shows no panel): not a refusal"
 echo 'garbage' > $R/agy-limits.json; dry; check $? 0 "an unreadable cache: not a refusal"
+# the floor applies to the weekly bar of the group that serves the model: Gemini for gemini-*, Claude + GPT for claude-*
+seed 5 0 100; dry; rc=$?; check "$rc-$(grep -c 'Gemini weekly quota left 5 %, below 20 %' $P/dry.err)" "3-1" "a gemini model: the Gemini bar refuses, and the line names the group"
+seed 5 0 100; dry --model claude-opus-5-5-high; check $? 0 "…a claude model is not held back by the Gemini bar"
+seed 100 0 5; dry --model claude-opus-5-5-high; rc=$?; check "$rc-$(grep -c 'Claude + GPT weekly quota left 5 %, below 20 %' $P/dry.err)" "3-1" "a claude model: the Claude + GPT bar refuses"
+seed 100 0 5; dry; check $? 0 "…a gemini model is not held back by the Claude + GPT bar"
+seed 100 0 5; $B/agy-review check > /dev/null 2>&1; a=$?; $B/agy-review check --model claude-sonnet-5-5-high > /dev/null 2>&1; check "$a-$?" "0-1" "check judges the model's own group too"
+printf 'other-1\tAnother family\n' > $P/models-other.txt
+seed 0 0 0; FAKE_AGY_MODELS=$P/models-other.txt dry --model other-1; rc=$?
+check "$rc-$(grep -c 'no /usage group is known for other-1' $P/dry.err)" "0-1" "a model of a family with no group: quota unknown, not a refusal"
+# a cache written by Delamain up to 1.0.30 (it has argon_weekly_remaining) is still read
+old_cache '"gemini_weekly_remaining": 100.0, "argon_weekly_remaining": 5.0'; dry; check $? 0 "old cache: argon_weekly_remaining no longer gates a run"
+old_cache '"gemini_weekly_remaining": 5.0, "argon_weekly_remaining": 100.0'; dry; check $? 3 "…its Gemini figure does"
+old_cache '"argon_weekly_remaining": 5.0'; dry; rc=$?; check "$rc-$(grep -c 'Gemini weekly quota left unknown' $P/dry.err)" "0-1" "an old cache with the Argon figure alone: unknown, not a refusal"
+$B/agy-review check > $P/c.out 2>&1; check "$?-$(grep -c Traceback $P/c.out)" "0-0" "…check reads it without crashing"
+$B/agy-review limits --max-age 600 > $P/old.txt 2>&1; check "$?-$(grep -c Traceback $P/old.txt)-$(grep -c 'Gemini, weekly / 5 h: unknown / unknown' $P/old.txt)" "0-0-1" "…so does limits"
+old_cache '"gemini_weekly_remaining": 61.5, "argon_weekly_remaining": null, "tier": "Google AI Pro"'
+check "$($B/agy-review limits --json --max-age 600 | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["review_model"], d["review_weekly_remaining"])')" "gemini-4-neon-high 61.5" "…and limits --json names the review model's weekly figure"
+check "$(jf $R/agy-limits.json '[k for k in d if k.startswith("review_")]')" "[]" "…which is added to the answer, never written to the cache"
 seed 5; scn "[{\"json\": $OK}]"
 $B/agy-review run --cwd $CO --brief $P/brief.md > /dev/null 2>&1; check "$?-$(ncalls)" "3-0" "a refused run never calls agy"
 
@@ -342,73 +409,81 @@ rm -f $R/agy-limits.json; $B/agy-review check > $P/c.out 2>&1; check $? 0 "check
 AGENT_HUB_AGY_BIN=$P/no-such-agy $B/agy-review check > /dev/null 2>&1; check $? 1 "check: agy missing, exit 1"
 seed 80; AGENT_HUB_AGY_BIN=$P/no-such-agy $B/agy-review check > /dev/null 2>&1; check $? 1 "check: agy missing beats a good cached reading"
 $B/agy-review check --min-left x > /dev/null 2>&1; check $? 2 "check: a bad --min-left is a usage error"
-rm -f $R/agy-limits.json
-FAKE_AGY_HANG=1 bounded 30 $B/agy-review check > $P/c.out 2>&1; check $? 0 "check with an agy that hangs: unknown, exit 0"
 # through the hub: the check of a reviewer entry
 cat > $R/config.json <<EOF
-{"AGENT_HUB_REVIEWERS": [{"name": "argon", "kind": "skill", "skill": "delamain:agy-review", "second": true, "check": "$B/agy-review check"},
+{"AGENT_HUB_REVIEWERS": [{"name": "gemini", "kind": "skill", "skill": "delamain:agy-review", "second": true, "check": "$B/agy-review check"},
  {"name": "agent", "kind": "agent"}]}
 EOF
 rm -f $R/agy-limits.json
 (cd $P && FAKE_AGY_HANG=1 $B/hub reviewer --second --author claude --all) > $P/hub.hang 2>&1
-grep -q 'argon (skill delamain:agy-review): available — check exited 0' $P/hub.hang; check $? 0 "an agy that hangs does not run the hub's 10 s check timeout out: the entry is available"
+grep -q 'gemini (skill delamain:agy-review): available — check exited 0' $P/hub.hang; check $? 0 "an agy that hangs does not run the hub's 10 s check timeout out: the entry is available"
 seed 5; (cd $P && $B/hub reviewer --second --author claude --json 2>/dev/null) > $P/hub.json; check "$?-$(jf $P/hub.json 'd["chosen"]')" "1-None" "as a reviewer entry's check: quota 5 % makes the entry unavailable"
-seed 80; (cd $P && $B/hub reviewer --second --author claude --json 2>/dev/null) > $P/hub.json; check "$?-$(jf $P/hub.json 'd["chosen"]')" "0-argon" "…quota 80 % makes it the second opinion"
+seed 80; (cd $P && $B/hub reviewer --second --author claude --json 2>/dev/null) > $P/hub.json; check "$?-$(jf $P/hub.json 'd["chosen"]')" "0-gemini" "…quota 80 % makes it the second opinion"
+seed 80; (cd $P && AGENT_HUB_AGY_REVIEW_MODEL=$GONE $B/hub reviewer --second --author claude --json 2>/dev/null) > $P/hub.json; check "$?-$(jf $P/hub.json 'd["chosen"]')" "1-None" "…and a model agy no longer lists makes it unavailable, full quota or not"
+(cd $P && AGENT_HUB_AGY_REVIEW_MODEL=$GONE $B/hub reviewer --second --author claude --all --json 2>/dev/null) > $P/hub-all.json
+check "$(jf $P/hub-all.json '[e["why"] + " | " + e.get("check_output", "") for e in d["entries"] if e["name"] == "gemini"][0]' | grep -c "check exited 1 | model $GONE (from AGENT_HUB_AGY_REVIEW_MODEL) is not in")" 1 "…with the model named in what the hub shows (--all)"
 rm $R/config.json
 
-# ======== the /usage panel parser, on panels written by hand from the shape agy draws
-cat > $P/panel-untouched.txt <<'EOF'
- ╭──────────────────────────────────────────────────╮
+# ======== the /usage panel parser, on the panel agy 1.5.21 draws: two groups, no Argon
+# pj FILE: gemini weekly, gemini 5 h, claude weekly, claude 5 h, the review model's weekly figure, the tier
+pj(){ $B/agy-review limits --json --from-file $1 | python3 -c 'import json,sys; d=json.load(sys.stdin); print(*[d[k] for k in ("gemini_weekly_remaining", "gemini_5h_remaining", "claude_weekly_remaining", "claude_5h_remaining", "review_weekly_remaining", "tier")])'; }
+check "$(pj $PANEL)" "99.95 99.8 100.0 100.0 99.95 None" "the captured panel: the Gemini weekly figure is 99.95 %, and it is the default model's"
+# the same panel with the two Claude + GPT bars changed, so the groups cannot pass for each other
+python3 - $PANEL $P/panel-used.txt <<'PY'
+import sys
+t = open(sys.argv[1], encoding="utf-8").read()
+assert t.count("100.00%") == 2
+open(sys.argv[2], "w", encoding="utf-8").write(t.replace("100.00%", "41.50%", 1).replace("100.00%", "7.25%", 1))
+PY
+check "$(pj $P/panel-used.txt)" "99.95 99.8 41.5 7.25 99.95 None" "each group's bars are its own"
+check "$(AGENT_HUB_AGY_REVIEW_MODEL=claude-opus-5-5-high pj $P/panel-used.txt)" "99.95 99.8 41.5 7.25 41.5 None" "with a Claude review model the review figure is the Claude + GPT one"
+check "$($B/agy-review limits --json --from-file $PANEL | python3 -c 'import json,sys; print(sorted(k for k in json.load(sys.stdin) if "argon" in k))')" "[]" "no Argon figure is reported"
+$B/agy-review limits --from-file $PANEL > $P/limits.txt
+grep -q 'review model gemini-4-neon-high: Gemini weekly quota left 99.95 %' $P/limits.txt && grep -q 'Claude + GPT, weekly / 5 h: 100 % / 100 %' $P/limits.txt && ! grep -qi argon $P/limits.txt; check $? 0 "the text form names both groups and the review model's weekly figure, and no Argon"
+sed '/CLAUDE AND GPT MODELS/,$d' $PANEL > $P/panel-cut.txt
+check "$(pj $P/panel-cut.txt | cut -d' ' -f1-4)" "99.95 99.8 None None" "a panel cut before the Claude group: unknown, not 100"
+sed 's/99\.95%/0.00%/' $PANEL > $P/panel-zero.txt
+check "$(pj $P/panel-zero.txt | cut -d' ' -f1)" 0.0 "a bar at 0 % is 0.0, not unknown"
+# the older drawing, with a third group for Argon, still parses (written by hand from its shape)
+cat > $P/panel-old.txt <<'EOF'
  │ Usage (Google AI Pro)                             │
- │                                                  │
  │ GEMINI MODELS                                    │
  │ Weekly Limit Remaining                           │
  │ [ ████████████████████ ] 99.79%                  │
  │ Five Hour Limit Remaining                        │
  │ Quota available                                  │
- │                                                  │
  │ CLAUDE AND GPT MODELS                            │
  │ Weekly Limit Remaining                           │
  │ [ ██████████ ] 52.50%                            │
  │ Five Hour Limit Remaining                        │
  │ [ ████ ] 18.25%                                  │
- │                                                  │
  │ GEMINI 4 ARGON                                   │
  │ Gemini 4 Argon Weekly Limit                      │
- │ Quota available                                  │
+ │ [ ████████████████ ] 84.12%                      │
  │ Within each group, models share the same quota.  │
- ╰──────────────────────────────────────────────────╯
 EOF
-# the same panel with the last "Quota available" (Argon's) replaced by a bar
-python3 - $P/panel-untouched.txt $P/panel-used.txt <<'PY'
-import sys
-t = open(sys.argv[1]).read()
-i = t.rfind("Quota available")
-open(sys.argv[2], "w").write(t[:i] + "[ ████████████████ ] 84.12%" + t[i + len("Quota available"):])
-PY
-pj(){ $B/agy-review limits --json --from-file $1 | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["argon_weekly_remaining"], d["gemini_weekly_remaining"], d["gemini_5h_remaining"], d["claude_weekly_remaining"], d["claude_5h_remaining"], d["tier"])'; }
-check "$(pj $P/panel-untouched.txt)" "100.0 99.79 100.0 52.5 18.25 Google AI Pro" "panel with Argon untouched ('Quota available' = 100 %), a bar and a missing bar in each other group"
-check "$(pj $P/panel-used.txt)" "84.12 99.79 100.0 52.5 18.25 Google AI Pro" "panel with Argon at 84.12 %"
-sed '/GEMINI 4 ARGON/,$d' $P/panel-used.txt > $P/panel-cut.txt
-check "$(pj $P/panel-cut.txt | cut -d' ' -f1)" None "a panel cut before the Argon group: Argon is unknown, not 100"
-printf ' GEMINI 4 ARGON\n Gemini 4 Argon Weekly Limit\n [ ] 0.00%%\n Within each group, models share quota\n' > $P/panel-zero.txt
-check "$(pj $P/panel-zero.txt | cut -d' ' -f1)" 0.0 "Argon at 0 % is 0.0, not unknown"
-$B/agy-review limits --from-file $P/panel-used.txt | grep -q 'Gemini 4 Argon, weekly: 84.12 % left'; check $? 0 "the text form names Argon's weekly quota"
+check "$(pj $P/panel-old.txt)" "99.79 100.0 52.5 18.25 99.79 Google AI Pro" "the older panel: 'Quota available' = 100 %, the tier, and the Argon group read as nobody's"
+sed '/CLAUDE AND GPT MODELS/,/18\.25/{/MODELS/!d;}' $P/panel-old.txt > $P/panel-old-noclaude.txt
+check "$(pj $P/panel-old-noclaude.txt | cut -d' ' -f3-4)" "None None" "…its Argon bars never pass for an empty Claude + GPT group's"
 $B/agy-review limits --from-file $P/no-such.txt > /dev/null 2>&1; check $? 1 "a panel file that cannot be read: exit 1"
 
 # ======== the pty reader and its cache, against the stand-in's interactive mode
 rm -f $R/agy-limits.json $FA/interactive.log; export FAKE_AGY_PANEL=$P/panel-used.txt
 $B/agy-review limits --json > $P/l1.json 2> $P/l1.err; check $? 0 "limits: reads the panel through a pty (Esc, /usage, Enter)"
-check "$(jf $P/l1.json 'd["argon_weekly_remaining"]')-$(jf $P/l1.json 'd["gemini_5h_remaining"]')-$(jf $P/l1.json 'd["claude_5h_remaining"]')" "84.12-100.0-18.25" "…and parses the colour-coded drawing"
-check "$(jf $R/agy-limits.json 'd["argon_weekly_remaining"]')" 84.12 "…the answer is cached in the hub home"
+check "$(jf $P/l1.json 'd["gemini_weekly_remaining"]')-$(jf $P/l1.json 'd["gemini_5h_remaining"]')-$(jf $P/l1.json 'd["claude_5h_remaining"]')" "99.95-99.8-7.25" "…and parses the colour-coded drawing"
+check "$(jf $R/agy-limits.json 'd["gemini_weekly_remaining"]')" 99.95 "…the answer is cached in the hub home"
 $B/agy-review limits --json --max-age 600 > $P/l2.json; check "$(wc -l < $FA/interactive.log | tr -d ' ')" 1 "--max-age: a fresh cache is returned without starting agy"
-python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["argon_weekly_remaining"]=11.5; json.dump(d, open(p,"w"))' $R/agy-limits.json
-check "$($B/agy-review limits --json --max-age 600 | python3 -c 'import json,sys; print(json.load(sys.stdin)["argon_weekly_remaining"])')" 11.5 "…it is the cache that was returned"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["gemini_weekly_remaining"]=11.5; json.dump(d, open(p,"w"))' $R/agy-limits.json
+check "$($B/agy-review limits --json --max-age 600 | python3 -c 'import json,sys; print(json.load(sys.stdin)["gemini_weekly_remaining"])')" 11.5 "…it is the cache that was returned"
 seed 11.5 7200
-check "$($B/agy-review limits --json --max-age 600 | python3 -c 'import json,sys; print(json.load(sys.stdin)["argon_weekly_remaining"])')-$(wc -l < $FA/interactive.log | tr -d ' ')" "84.12-2" "a stale cache is read again from agy"
+check "$($B/agy-review limits --json --max-age 600 | python3 -c 'import json,sys; print(json.load(sys.stdin)["gemini_weekly_remaining"])')-$(wc -l < $FA/interactive.log | tr -d ' ')" "99.95-2" "a stale cache is read again from agy"
 $B/agy-review limits --json > /dev/null; check "$(wc -l < $FA/interactive.log | tr -d ' ')" 3 "without --max-age agy is always asked"
-seed 40; check "$($B/agy-review check > /dev/null; echo $?)-$(wc -l < $FA/interactive.log | tr -d ' ')" "0-3" "check uses the cache (40 % left): agy is not started"
-rm -f $R/agy-limits.json; dry; check "$?-$(jf $R/agy-limits.json 'd["argon_weekly_remaining"]')" "0-84.12" "run reads the quota from agy when nothing is cached, and caches it"
+seed 40; check "$($B/agy-review check > /dev/null; echo $?)-$(wc -l < $FA/interactive.log | tr -d ' ')" "0-3" "check uses the cache (40 % left): the panel is not read"
+rm -f $R/agy-limits.json; dry; check "$?-$(jf $R/agy-limits.json 'd["gemini_weekly_remaining"]')" "0-99.95" "run reads the quota from agy when nothing is cached, and caches it"
+# the real agy stays up after it has drawn the panel: the read must end when the panel is complete, not at its deadline
+rm -f $R/agy-limits.json; t0=$(date +%s); FAKE_AGY_STAY=60 bounded 60 $B/agy-review limits --json > $P/stay.json 2>&1; rc=$?; t1=$(date +%s)
+check "$rc-$(jf $P/stay.json 'd["claude_weekly_remaining"]')" "0-41.5" "an agy that stays up: the panel is read"
+[ $((t1 - t0)) -lt 15 ]; check $? 0 "…as soon as it is drawn, not at the 25 s deadline (took $((t1 - t0)) s)"
 unset FAKE_AGY_PANEL; rm -f $R/agy-limits.json
 $B/agy-review limits > /dev/null 2> $P/l3.err; check $? 1 "limits: an agy that draws no panel: exit 1"
 grep -q 'panel was not read' $P/l3.err; check $? 0 "…and says so"
@@ -424,9 +499,9 @@ check "$(cat $REL_RUN/rc)-$(ncalls)" "0-1" "AGENT_HUB_AGY_BIN=./relbin/agy-rel f
 check "$(jf $REL_RUN/meta 'd["agy"]')" "$(cd $P && pwd -P)/relbin/agy-rel" "…meta records its absolute path"
 [ -e $P/decoy-ran ]; check $? 1 "…and the same relative path inside the checkout was not run"
 export FAKE_AGY_PANEL=$P/panel-used.txt; rm -f $R/agy-limits.json
-(cd $P && AGENT_HUB_AGY_BIN=./relbin/agy-rel $B/agy-review limits --json > $P/rel.json 2>&1); check "$(jf $P/rel.json 'd["argon_weekly_remaining"]')" 84.12 "the quota probe, which starts agy from the home directory, ran the right program too"
+(cd $P && AGENT_HUB_AGY_BIN=./relbin/agy-rel $B/agy-review limits --json > $P/rel.json 2>&1); check "$(jf $P/rel.json 'd["gemini_weekly_remaining"]')" 99.95 "the quota probe, which starts agy from the home directory, ran the right program too"
 [ -e $P/decoy-ran ]; check $? 1 "…and not the relative path inside the home"
-rm -f $R/agy-limits.json; (cd $P && AGENT_HUB_AGY_BIN=./relbin/agy-rel $B/agy-review check > /dev/null 2>&1); check "$?-$(jf $R/agy-limits.json 'd["argon_weekly_remaining"]')" "0-84.12" "…also for check"
+rm -f $R/agy-limits.json; (cd $P && AGENT_HUB_AGY_BIN=./relbin/agy-rel $B/agy-review check > /dev/null 2>&1); check "$?-$(jf $R/agy-limits.json 'd["gemini_weekly_remaining"]')" "0-99.95" "…also for check"
 unset FAKE_AGY_PANEL
 
 # ======== the tool is a command of the plugin like the others

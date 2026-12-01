@@ -158,11 +158,11 @@ recommended; the names are free (`--for` and `for` just compare strings), so a t
 *Why:* a review costs a full read of the diff and its context, and a second reviewer of the same vendor on the same
 risk mostly finds the same thing twice, so one review is the default; a narrower brief gets more out of one reader than
 a second reader gets out of a wide one. A reader from another vendor is a different case. In a trial on two real merge
-requests (one small, one large and risky) Google's Gemini 4 Argon and a Codex reviewer found about as many real defects,
-and mostly different ones: each missed what the other found, and neither reported a defect that was not there. That is
-worth a second read when a miss is expensive, and not worth one on every change, because such a reviewer has its own
-quota (one Argon review took 6–13 % of a Pro week). When the author cannot tell whether a change needs a review at all,
-it reviews and says why in the PR.
+requests (October 2026; one small, one large and risky) Google's Gemini 4 Argon and a Codex reviewer found about as many
+real defects, and mostly different ones: each missed what the other found, and neither reported a defect that was not
+there. That is worth a second read when a miss is expensive, and not worth one on every change, because such a reviewer
+has its own quota (one Argon review in October 2026 took 6–13 % of a Pro week's Argon quota). When the author cannot
+tell whether a change needs a review at all, it reviews and says why in the PR.
 
 ## A second opinion
 
@@ -172,7 +172,7 @@ hub reviewer --second [--for CLASS] [--author ROLE|ENGINE[/MODEL]] [--stage STAG
 
 It chooses the primary reviewer exactly as the plain walk does, then walks the list again, skips that entry and returns
 the first other available one, in list order: an entry marked `"second": true` and an ordinary entry alike. The output
-names it (`reviewer: argon (skill delamain:agy-review) — second opinion, the primary is skill-a`) and prints its start
+names it (`reviewer: gemini (skill delamain:agy-review) — second opinion, the primary is skill-a`) and prints its start
 line as a plain choice does. `--json` adds `"second": true` and `"primary"` (the primary's name, or null when no ordinary
 entry is available; a second entry is then still returned if one is). Exit 1 means only that there is no second opinion
 (no other entry is available): the primary review stands, and the hub goes on without one.
@@ -252,31 +252,45 @@ Inputs: BRIEF (a file), REPO (a directory), BASE (a sha), HEAD (a ref).
 Then list it: `{"name": "my-review-skill", "kind": "skill", "skill": "my-review-skill", "check": "my-review-quota --ok"}`
 — the `check` lets `hub reviewer` skip it before anyone loads the skill when the quota is gone.
 
-## The bundled Argon reviewer (`agy-review`)
+## The bundled Antigravity reviewer (`agy-review`)
 
 The plugin ships a reviewer skill, `delamain:agy-review`, and the tool behind it, `bin/agy-review`: a read-only review by
-Google's Gemini 4 Argon through the Antigravity CLI (`agy`). It is a third vendor beside Claude and Codex, plugged in as a
-reviewer skill; it is not an `agent spawn` engine. Verified on macOS with agy 1.4.0 and a Google AI Pro account (Argon has
-a weekly quota of its own there). **Linux is untested**: the review HOME links the macOS keychain (`~/Library`) and the
-tool guesses nothing about another layout.
+a Google Gemini model through the Antigravity CLI (`agy`), by default Gemini 4 Neon (High). It is a third vendor beside
+Claude and Codex, plugged in as a reviewer skill; it is not an `agent spawn` engine. Verified on macOS with a Google AI
+Pro account: the permission list below with agy 1.4.0; the model check, the quota panel and a trivial headless run with
+agy 1.5.21. **Linux is untested**: the review HOME links the macOS keychain (`~/Library`) and the tool guesses nothing
+about another layout.
 
 List it in the hub home's `config.json` (an entry with a `check` is never taken from a repository's config):
 
 ```json
 {"AGENT_HUB_REVIEWERS": [
-  {"name": "argon", "kind": "skill", "skill": "delamain:agy-review", "second": true,
+  {"name": "gemini", "kind": "skill", "skill": "delamain:agy-review", "second": true,
    "for": ["code", "risky"], "check": "agy-review check"},
   {"name": "agent", "kind": "agent"}]}
 ```
 
 - `skill` is `plugin:skill`; the plugin is `delamain`. With `"second": true` a plain `hub reviewer` never picks it; ask for
   it with [`hub reviewer --second`](#a-second-opinion), at the hub's discretion. Drop `second` and list it ahead of the
-  others only if you want Argon to be the primary reviewer.
+  others only if you want it to be the primary reviewer.
 - `check` runs in the hub's environment, so `agy-review` must be on that `PATH`: the plugin's `bin/` is, in Claude Code.
   Where it is not (a Codex hub, a plain terminal), `hub reviewer --all` shows `check exited 127`; write the absolute path
-  of the plugin copy's `bin/agy-review` instead. Exit 0 means `agy` is on `PATH` (or `AGENT_HUB_AGY_BIN` names it) and
-  Argon's weekly quota is not *known* to be below 20 %; an unreadable quota counts as available. The reading is cached
-  for 10 minutes in `<hub home>/agy-limits.json`, takes about 2 s, and is capped well inside the 10 s check timeout.
+  of the plugin copy's `bin/agy-review` instead. Exit 0 means `agy` is on `PATH` (or `AGENT_HUB_AGY_BIN` names it), the
+  model is in `agy models`, and the weekly quota of the model's group is not *known* to be below 20 %. A model list or a
+  quota that cannot be read counts as available, and the output says which one was not verified. The list is read on
+  every check; the quota reading is cached for 10 minutes in `<hub home>/agy-limits.json`. The two take a few seconds
+  and are capped together at 6.5 s, inside the 10 s check timeout.
+
+**The model** is `--model`, else `AGENT_HUB_AGY_REVIEW_MODEL`, else `gemini-4-neon-high`. agy's catalog changes (the
+former default, Gemini 4 Argon, is no longer a model of its own), and a headless `agy` refuses an unknown id only when
+the review has been started in the background. So `run` (with `--dry-run` too) and `check` first look the id up in
+`agy models`. For an id that is not listed, `run` refuses (exit 3) before it creates anything and `check` exits 1; the
+message names the model and lists the gemini ids that are there. `agy models` that fails, does not answer in time or
+prints no id (no network, not signed in) is *unknown*, not a refusal.
+
+**The quota.** agy's `/usage` panel has two groups, each with a weekly and a 5-hour bar: Gemini (every `gemini-*` model)
+and Claude + GPT (`claude-*`, `gpt-*`). The floor applies to the weekly bar of the group that serves the selected model;
+for a model of another family the quota is unknown.
 
 `agy-review run --cwd <checkout> --brief <file> [--model M] [--name N] [--add-dir D]... [--min-left PCT] [--stage S]`
 starts the review detached and prints `run: <dir>` (`<hub home>/agy-runs/<name>-<time>`), `model: <id>` and, once the
@@ -286,14 +300,16 @@ holds `brief.md` (the brief plus a read-only footer), `out-N.json` (agy's answer
 written last. `rc`: `0` the review is in `final.md`; `2` agy finished without an answer even after two resumes; any other
 value is agy's own exit code. The hub waits with one `jwait --file <dir>/rc`. With a stage the run journals a start line
 and `REVIEWED <dir>/final.md — rc 0` (`EXIT agy-review …` when there is no review). `run` refuses with exit 3 when `agy`,
-the checkout or the brief is missing, or when the weekly Argon quota is known to be below `--min-left` (default 20 %).
-`agy-review limits [--json]` prints the quota; `agy-review run --dry-run` prepares everything and starts nothing.
+the checkout or the brief is missing, when the model is not in `agy models`, or when the weekly quota of its group is
+known to be below `--min-left` (default 20 %). `agy-review limits [--json]` prints both groups; the JSON also has
+`review_model` and `review_weekly_remaining`, the weekly figure of that model's group. `agy-review run --dry-run`
+prepares everything and starts no review (it still reads the model list and the quota).
 
 | Setting (environment or the hub home's `config.json`; never a repository's) | Default | Meaning |
 |---|---|---|
 | `AGENT_HUB_AGY_BIN` | `agy` on `PATH` | The agy executable. A relative path (`./tools/agy`) is resolved once, against the directory you run from, and stored absolute: agy is later started from the home directory and from the checkout. |
-| `AGENT_HUB_AGY_REVIEW_MODEL` | `gemini-4-argon-high` | The model id passed to `agy --model`; `--model` wins. |
-| `AGENT_HUB_AGY_REVIEW_MIN_LEFT` | `20` | Percent of Argon's weekly quota below which `run` refuses and `check` fails. |
+| `AGENT_HUB_AGY_REVIEW_MODEL` | `gemini-4-neon-high` | The model id passed to `agy --model`; `--model` wins. It must be one that `agy models` lists. |
+| `AGENT_HUB_AGY_REVIEW_MIN_LEFT` | `20` | Percent of the weekly quota of the model's group below which `run` refuses and `check` fails. |
 
 **Read-only.** The review runs under its own HOME, `<hub home>/agy-review-home`, which links only the sign-in files of
 `~/.gemini` and `~/Library`. Its `settings.json` is rewritten on every run: only commands that cannot start another
@@ -317,8 +333,10 @@ owner's own `~/.gemini/antigravity-cli/settings.json` is never read or written. 
 answer when the model calls a command that is neither allowed nor denied; the tool then resumes the same conversation, at
 most twice (a real review needed one or two resumes).
 
-**Cost.** One review of a real change took 6–12 minutes and 6–13 % of a Pro week's Argon quota, so roughly eight to fifteen
-reviews a week: a second opinion for changes where a miss is expensive, not a review of every change.
+**Cost.** Measured with Gemini 4 Argon, October 2026 (agy no longer offers it as a model of its own): one review of a
+real change took 6–12 minutes and 6–13 % of a Pro week's Argon quota, so roughly eight to fifteen reviews a week. The
+current default has no measured figure yet. Keep it a second opinion for changes where a miss is expensive, not a review
+of every change.
 
 ## Structured outcome evidence
 
