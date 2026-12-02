@@ -90,6 +90,9 @@ protocol PainterAPI: AnyObject {
     func ellipse(_ x: Double, _ y: Double, _ rx: Double, _ ry: Double, _ rot: Double, _ a: Double, _ b: Double)
     func fill()
     func stroke()
+    /// painter.js `stroke(mode)` (e08262a): the ribbon mode of the line, 8 soft or 9 sharp; `stroke()` picks it by width
+    /// and alpha. Added by S3; the extension below keeps other conformers compiling.
+    func stroke(mode: Int)
     func fillRect(_ x: Double, _ y: Double, _ w: Double, _ h: Double)
     func ribbon(_ points: [SIMD2<Double>], _ colour: PaintStyle, _ widths: [Double], _ alphas: [Double], mode: Int)
     func trail(_ points: [SIMD2<Double>], _ colour: PaintStyle, _ width: Double)
@@ -106,6 +109,7 @@ extension PainterAPI {
         ribbon(points, colour, widths, alphas, mode: 9)
     }
     func drawImage(_ image: PaintImage, _ x: Double, _ y: Double) { drawImage(image, x, y, image.width, image.height) }
+    func stroke(mode: Int) { stroke() }
 }
 
 // ---- simulation ------------------------------------------------------------------------------------------------------
