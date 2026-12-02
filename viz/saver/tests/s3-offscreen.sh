@@ -3,13 +3,15 @@
 #   1. stream parity: tests/s3-scenario.json and 30 generated scenarios, soft and sharp streams (s3-painter-parity.mjs)
 #   2. tessellation time of the whole 209 715-vertex budget (s3-scenario bench, -O), median <= 3 ms
 #   3. the painter test card over the static city, Metal (s3-scenario frame, StaticScene.encode) against WebGL
-#      (s3-capture-ref.cjs), painter thresholds of section 5.3 (compare.py --kind painter)
+#      (s3-capture-ref.cjs), painter thresholds of section 5.3 (compare.py --kind painter), including the limits on the
+#      painter's contribution chosen in S3: both sides also render the views without the painter (an empty scenario),
+#      compare.py --base subtracts them
 #   4. mutations: each copy of the port with one change must fail (Swift ones: the stream parity; shader and pipeline
 #      ones: the pixel thresholds)
 # Touches nothing outside viz/build and a temp directory: no install, no defaults, no server.
 # Usage: viz/saver/tests/s3-offscreen.sh [--shots <dir>] [--ref <dir>] [--keep]
 # Exit: 0 all checks ran and passed, 1 a check failed, 3 incomplete (a check did not run), 2 bad arguments.
-#   --ref <dir>   WebGL references from s3-capture-ref.cjs; without it they are captured when Playwright is found
+#   --ref <dir>   WebGL references from s3-capture-ref.cjs (with static/); without it they are captured when Playwright is found
 #                 (NODE_PATH, or the Codex runtime path of viz/tests/gl/README.md), otherwise the pixel checks are NOT RUN.
 set -u
 cd "$(dirname "$0")/../.." || exit 2
@@ -70,9 +72,13 @@ fi
 render() {   # render <binary> <resources> <out dir>
   "$1" frame "$2" saver/tests/s3-scenario.json "$3" > "$3.log" 2>&1 && [ "$(ls "$3"/painter-*.png 2>/dev/null | wc -l | tr -d ' ')" = 2 ]
 }
+echo '{"calls":[],"images":{}}' > "$tmp/empty.json"
+if "$tmp/s3-scenario" frame "$res" "$tmp/empty.json" "$tmp/mstatic" > "$tmp/mstatic.log" 2>&1; then pass "Metal views without the painter rendered"
+else fail "Metal views without the painter rendered"; tail -5 "$tmp/mstatic.log"; fi
+[ -z "$ref" ] || [ -d "$ref/static" ] || { fail "WebGL views without the painter in $ref/static"; ref=""; }
 if render "$tmp/s3-scenario" "$res" "$tmp/metal"; then pass "Metal test card rendered ($(head -1 "$tmp/metal.log"))"; else fail "Metal test card rendered"; tail -5 "$tmp/metal.log"; fi
 if [ -n "$ref" ]; then
-  if python3 saver/tests/compare.py "$ref" "$tmp/metal" "$tmp/cmp" --kind painter --sheet "$tmp/cmp/sheet.png" > "$tmp/compare.log" 2>&1; then
+  if python3 saver/tests/compare.py "$ref" "$tmp/metal" "$tmp/cmp" --kind painter --base "$ref/static" "$tmp/mstatic" --sheet "$tmp/cmp/sheet.png" > "$tmp/compare.log" 2>&1; then
     pass "both views pass the painter thresholds"
   else fail "both views pass the painter thresholds"; fi
   grep -E '^(PASS|FAIL) ' "$tmp/compare.log" | sed 's/^/  /'
@@ -109,7 +115,7 @@ pixel_mutation() {
   case "$2" in *.swift) build_copy "$1" || return; bin=$tmp/m/s3-scenario;; esac
   rm -rf "$tmp/mo" "$tmp/mc"
   render "$bin" "$tmp/mres" "$tmp/mo" || { fail "mutation=$1 renders"; tail -3 "$tmp/mo.log"; return; }
-  python3 saver/tests/compare.py "$ref" "$tmp/mo" "$tmp/mc" --kind painter > "$tmp/mutation-$1.log" 2>&1
+  python3 saver/tests/compare.py "$ref" "$tmp/mo" "$tmp/mc" --kind painter --base "$ref/static" "$tmp/mstatic" > "$tmp/mutation-$1.log" 2>&1
   r=$?
   line=$(grep -E '^(PASS|FAIL) ' "$tmp/mutation-$1.log" | sed 's/ PSNR/: PSNR/' | tr '\n' ';' | cut -c1-400)
   if [ $r -eq 1 ]; then pass "mutation=$1 is caught by the pixel thresholds: $line"
@@ -129,4 +135,8 @@ pixel_mutation radial-falloff metal/Painter.metal 's/pow\(max\(0\.0, 1\.0 - r\),
 pixel_mutation uplight-falloff metal/Painter.metal 's/pow\(clamp\(uv\.y, 0\.0, 1\.0\), 1\.7\)/pow(clamp(uv.y, 0.0, 1.0), 1.2)/'
 pixel_mutation circle-edge metal/Painter.metal 's/smoothstep\(1\.0 - fwidth\(r\), 1\.0, r\)/smoothstep(1.0 - 4.0 * fwidth(r), 1.0, r)/'
 pixel_mutation sprite-texture metal/Painter.metal 's/c \*= art\.sample\(s, uv\);/c *= art.sample(s, uv * 0.9);/'
+# subtle ones, below what PSNR and the share see: they set the contribution limits (metal-s3-r-REPORT.md)
+pixel_mutation alpha-0.95 metal/Painter.metal 's/  return c;\n\}/  c.a *= 0.95;\n  return c;\n}/'
+pixel_mutation soft-falloff-2.7 metal/Painter.metal 's/exp\(-uv\.y \* uv\.y \* 3\.0\)/exp(-uv.y * uv.y * 2.7)/'
+pixel_mutation circle-edge-2x metal/Painter.metal 's/smoothstep\(1\.0 - fwidth\(r\), 1\.0, r\)/smoothstep(1.0 - 2.0 * fwidth(r), 1.0, r)/'
 finish

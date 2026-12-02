@@ -1,5 +1,6 @@
 // S3 reference frames (METAL-PORT.md, section 5.2): the painter test card over the static city in headless Chrome (ANGLE on Metal), 1728x1117 at
-// DPR 2 = 3456x2234, views home and plaza 3x (680,310) at T = 1000 ms; files painter-<view>-<T>.png.
+// DPR 2 = 3456x2234, views home and plaza 3x (680,310) at T = 1000 ms; files painter-<view>-<T>.png, and the same
+// frames without the painter in static/ (the base of the painter contribution, s3-contribution.py).
 // Files are served from the viz directory through Playwright's router: no HTTP server, no port.
 // Usage: NODE_PATH=<playwright node_modules> node viz/saver/tests/s3-capture-ref.cjs <out dir>
 //   (Playwright: the installed path of viz/tests/gl/README.md, e.g. ~/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules)
@@ -26,9 +27,10 @@ fs.mkdirSync(out, {recursive: true});
     });
     await page.goto('http://s3.local/s3-ref.html');
     await page.waitForFunction(() => window.ready === true, null, {timeout: 60000});
-    for (const [name, view] of Object.entries(VIEWS)) for (const T of TIMES) {
-      const r = await page.evaluate(([view, T]) => window.shot(view, T), [view, T]);
-      const file = path.join(out, `painter-${name}-${T}.png`);
+    fs.mkdirSync(path.join(out, 'static'), {recursive: true});
+    for (const bare of [false, true]) for (const [name, view] of Object.entries(VIEWS)) for (const T of TIMES) {
+      const r = await page.evaluate(([view, T, bare]) => window.shot(view, T, bare), [view, T, bare]);
+      const file = path.join(out, bare ? 'static' : '', `painter-${name}-${T}.png`);
       fs.writeFileSync(file, Buffer.from(r.png.split(',')[1], 'base64'));
       report.shots.push({file, view: name, T, cam: r.cam, size: r.size, vertices: r.vertices});
       report.renderer = r.renderer;
