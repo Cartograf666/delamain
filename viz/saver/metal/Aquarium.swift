@@ -83,7 +83,7 @@ final class AqPad {
     let part: Int                   // -1 = 'all', 0 / 1 = a half
     weak var parent: AqPad?
     var halves: [AqPad] = []
-    var use: [ObjectIdentifier: Int] = [:]
+    var use: [Int: Int] = [:]           // flyer serial -> part; by serial, as an address can be reused once a flyer is freed
     var depth: Double?
     var plot: Int??
     var par: AqPad? { kind == .full ? self : kind == .half ? parent : nil }
@@ -179,7 +179,8 @@ final class Aquarium: SimModule, LineDispatcher {
     private var cityGeneration = 0
     private var synthetic: [String: AqPad] = [:]
     private var cabFlyer: [String: AqFlyer] = [:]
-    private var beamAt: [ObjectIdentifier: (t: Double, s: Double)] = [:]
+    /// Keeps its pad alive, as the page's Map does: a freed pad's address must not match a new pad.
+    private var beamAt: [ObjectIdentifier: (pad: AqPad, t: Double, s: Double)] = [:]
     private var hubRoof: [Int: [(o: AqPad, y: Double, w: [Double]?)]] = [:], hubLift: [Int: Double] = [:]
     private var buildingPlots: [Int: Int] = [:], plotGround: [Int: SIMD2<Double>] = [:]
     private var fxSeed = 7.0
@@ -318,8 +319,8 @@ final class Aquarium: SimModule, LineDispatcher {
         let b = pool.map { $0.cost }.min()!, c = pool.filter { $0.cost == b }
         return c[Int(live.rand() * Double(c.count))].pad
     }
-    private func takeSlot(_ f: AqFlyer, _ s: AqPad?) { freeSlot(f); f.slot = s; if let s, let par = s.par { par.use[ObjectIdentifier(f)] = s.part } }
-    private func freeSlot(_ f: AqFlyer) { if let s = f.slot, let par = s.par { par.use[ObjectIdentifier(f)] = nil }; f.slot = nil }
+    private func takeSlot(_ f: AqFlyer, _ s: AqPad?) { freeSlot(f); f.slot = s; if let s, let par = s.par { par.use[f.serial] = s.part } }
+    private func freeSlot(_ f: AqFlyer) { if let s = f.slot, let par = s.par { par.use[f.serial] = nil }; f.slot = nil }
     private func placeAt(_ f: AqFlyer, _ s: AqPad?) {
         guard let s else { f.waiting = true; return }
         f.waiting = false; takeSlot(f, s); f.at = s; f.to = s; f.x = s.g.x; f.y = s.g.y; f.z = roofZ(s)
@@ -739,7 +740,7 @@ final class Aquarium: SimModule, LineDispatcher {
     private func beam(_ p: AqPad?, _ col: SIMD3<Double>, _ now: Double, _ strength: Double) {
         guard let p else { return }
         if let last = beamAt[ObjectIdentifier(p)], now - last.t < 1800 && strength <= last.s { return }
-        beamAt[ObjectIdentifier(p)] = (now, strength)
+        beamAt[ObjectIdentifier(p)] = (p, now, strength)
         let building = buildingAt(p.g)
         beams.append(ArrivalBeam(walls: building.map { arrivalWalls(aquariumHubShape($0)) } ?? [], x: p.g.x, top: p.p.y, bot: p.g.y, building: building,
                                  col: col, t: now, strength: strength, rise: still ? 650 : 170, pulse: !still))

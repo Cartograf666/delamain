@@ -186,8 +186,8 @@ struct S5Dump {
         live.initialize(history: (try decode(raw["history"]!) as History).lines ?? [])
 
         let painter = RecordingPainter()
-        var ids: [ObjectIdentifier: Int] = [:]
-        func id(_ f: AqFlyer) -> Int { if let i = ids[ObjectIdentifier(f)] { return i }; ids[ObjectIdentifier(f)] = ids.count; return ids.count - 1 }
+        var ids: [Int: Int] = [:]   // by serial: a freed flyer's address can come back as a new flyer
+        func id(_ f: AqFlyer) -> Int { if let i = ids[f.serial] { return i }; ids[f.serial] = ids.count; return ids.count - 1 }
         let lpIndex = Dictionary(uniqueKeysWithValues: aq.LP.enumerated().map { (ObjectIdentifier($0.element), $0.offset) })
         func slot(_ s: AqPad?) -> Any {
             guard let s else { return NSNull() }
