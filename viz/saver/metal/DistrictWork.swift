@@ -65,7 +65,7 @@ enum FX {
             }
             t += 0.025
         }
-        return "undefined"
+        return "#ffffff"
     }
 
     /// `Date.parse` for the ISO forms the server writes; nil where JS gives NaN.

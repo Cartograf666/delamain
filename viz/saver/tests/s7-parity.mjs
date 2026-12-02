@@ -59,9 +59,15 @@ const city0 = JSON.parse(fs.readFileSync(path.join(here, 'fixtures/city.json'), 
 // a synthetic near-black project (the vivid() fallback) on three unowned plots near each other
 const plots = api.growth.plots, owned = new Set(city0.plotOwners.filter(o => o.owner).map(o => o.id));
 const free = city0.plotOwners.filter(o => !o.owner && !o.reserved && plots.get(o.id)?.building != null && plots.get(o.id).ground);
-const seat = free[Math.floor(free.length / 3)], sg = plots.get(seat.id).ground;
+// its seat: a building whose facade windows an ad partly covers, so district-work's `covered` decides real windows (F2)
+const adCovers = p => api.scene.ads.some(([a]) => { const ux = a[1][0] - a[0][0], uy = a[1][1] - a[0][1], vx = a[3][0] - a[0][0], vy = a[3][1] - a[0][1], det = ux * vy - uy * vx,
+  dx = p[0] - a[0][0], dy = p[1] - a[0][1], u = (dx * vy - dy * vx) / det, v = (ux * dy - uy * dx) / det; return u >= 0 && u <= 1 && v >= 0 && v <= 1; });
+const underAd = id => { const b = api.growth.buildings.get(plots.get(id).building);
+  return (b?.surfaces || []).filter(f => f.kind === 'wall' && f.points.length >= 4).reduce((n, f) => n + D.facadeWindows(f.points).filter(([p]) => adCovers(p)).length, 0); };
+const seat = free.find(o => underAd(o.id) > 0) ?? free[Math.floor(free.length / 3)], sg = plots.get(seat.id).ground;
 const near = free.filter(o => o !== seat).map(o => ({o, d: Math.hypot(plots.get(o.id).ground[0] - sg[0], plots.get(o.id).ground[1] - sg[1])})).sort((a, b) => a.d - b.d).slice(0, 2);
 for (const {o} of [{o: seat}, ...near]) o.owner = '/fixture/dark';
+const darkUnderAd = [...new Map([seat, ...near.map(x => x.o)].map(o => [plots.get(o.id).building, o.id])).values()].reduce((n, id) => n + underAd(id), 0);
 city0.projects.push({id: '/fixture/dark', stages: ['fixture-dark'], tagPrefixes: [], zone: 'riviera', tower: -1, colour: '#0a0b10', plots: [], light: 1, closed: false, area: 1,
   mainPlot: {id: seat.id, X: 0, Y: 0, h: 1}});
 if (owned.has(seat.id)) throw Error('seat is owned');
@@ -279,6 +285,7 @@ const cover = [
   ['release windows flashed', live.samples.some(s => s.state.some((v, j) => j % 2 === 1 && Math.abs(v - 0.9) < 1e-6))],
   ['district windows dimmed and work windows lit at level 3', live.samples.some(s => s.lit > 0) && live.sets.length >= 3],
   ['the near-black project fell back to its display colour', live.events.some(e => e.id === 'c6')],
+  [`an ad covers facade windows of a working territory (${darkUnderAd} windows of /fixture/dark, seated on plot ${seat.id})`, darkUnderAd >= 1 && scenario.working.some(w => w.ids.includes(X))],
 ];
 for (const [what, ok] of cover) if (ok) pass(`coverage: ${what}`); else fail(`coverage: ${what}`);
 
