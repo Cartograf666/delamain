@@ -52,6 +52,8 @@ final class DelamainLiveView: ScreenSaverView {
     private func beginMetal() {
         guard let resources = Bundle(for: DelamainLiveView.self).resourceURL else { useLegacy(because: "no bundle resources"); return }
         runtime.wantsStaticCity = prefs.string("scene") == "static"   // S2 opt-in; the S1 test card stays the default
+        runtime.wantsLiveCity = prefs.string("scene") == "live"       // S8: the whole live city on the hub feed
+        runtime.serverURL = serverURL
         runtime.prepare(resources: resources, sabotage: prefs.bool("testBreakShader") ?? false) { [weak self] failure in
             guard let self else { return }
             if let failure { self.useLegacy(because: failure) } else { self.attachRenderer() }
@@ -64,6 +66,7 @@ final class DelamainLiveView: ScreenSaverView {
         r.install(in: root)
         renderer = r
         r.resize(bounds.size, scale: backing)
+        if runtime.active.isEmpty, bounds.width > 0 { runtime.resizeLive(width: Double(bounds.width), height: Double(bounds.height)) }
         if diagnostics {
             runtime.useFeed(Feed(base: serverURL, quietSeconds: nil))
             r.onDumpWritten = { [weak self] path, counter, now in self?.reportDump(path, counter, now) }
@@ -180,6 +183,7 @@ final class DelamainLiveView: ScreenSaverView {
     }
 
     private func halt() {
+        probeTimer?.invalidate(); probeTimer = nil
         guard running else { return }
         running = false
         enginePaused = false
@@ -252,9 +256,50 @@ final class DelamainLiveView: ScreenSaverView {
         return !isPreview && nowMs() >= drawBackoffUntil
     }
 
+    // ---- the live city's fallback (section 3.9, Q-METAL-007 default A) ------------------------------------------------------
+    // No /state within 15 s of the feed's start, or none for 60 s while running: the old saver takes over (it shows the server
+    // is gone in its own way); a probe asks /state every 5 s and the Metal city comes back when the server answers.
+    static let firstStateMs = 15_000.0, lostStateMs = 60_000.0, probeSeconds = 5.0
+    private var probeTimer: Timer?
+
+    private func checkServer() {
+        guard runtime.liveCity != nil, renderer != nil else { return }
+        let now = runtime.nowMs()
+        let reason: String?
+        if let last = runtime.lastStateMs { reason = now - last > Self.lostStateMs ? "no /state for 60 s" : nil }
+        else { reason = now - runtime.feedStartedMs > Self.firstStateMs ? "no /state in the first 15 s" : nil }
+        guard let reason else { return }
+        useLegacy(because: reason)
+        let t = Timer(timeInterval: Self.probeSeconds, repeats: true) { [weak self] _ in self?.probeServer() }
+        RunLoop.main.add(t, forMode: .common)
+        probeTimer = t
+    }
+
+    private func probeServer() {
+        guard running, legacy != nil else { probeTimer?.invalidate(); probeTimer = nil; return }
+        let url = URL(string: serverURL.absoluteString.trimmingCharacters(in: ["/"]) + "/state")!
+        URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
+            let ok = (response as? HTTPURLResponse)?.statusCode == 200 && data.flatMap { try? JSONDecoder().decode(State.self, from: $0) } != nil
+            guard ok else { return }
+            DispatchQueue.main.async { self?.returnToMetal() }
+        }.resume()
+    }
+
+    private func returnToMetal() {
+        guard let child = legacy, probeTimer != nil else { return }
+        probeTimer?.invalidate(); probeTimer = nil
+        child.stopAnimation(); child.removeFromSuperview(); legacy = nil
+        if diagnostics { ping("renderer=metal&fallback=back") }
+        startEngineTimer()
+        if running && !enginePaused { holdDisplay() }
+        attachRenderer()
+    }
+
     private func step() {
         watchEngine()
-        guard running, !enginePaused, let r = renderer else { return }
+        guard running, !enginePaused, renderer != nil else { return }
+        checkServer()
+        guard let r = renderer else { return }
         let visible = drawsFrames
         r.note(visible: visible, occlusion: occlusionText)
         let frame = runtime.advance(to: runtime.nowMs())

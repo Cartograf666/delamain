@@ -1,6 +1,7 @@
 // CityRuntime: what all views of one host process share (METAL-PORT.md, section 3.1): the device, the compiled shaders,
 // the clock, the fixed-step simulation and the /state poll carrying diagnostics. S1 is the skeleton: no city yet, the
 // resources are the probe's, and the frame's arrays are zero-filled at their real sizes so that copying them costs what it will.
+import AppKit
 import Foundation
 import Metal
 import QuartzCore
@@ -130,6 +131,18 @@ final class CityRuntime {
     var wantsStaticCity = false
     private(set) var staticScene: StaticScene?
 
+    /// S8 (`scene` = `live`): the whole live city on the hub feed. Set before `prepare`; `serverURL` is the feed's base.
+    var wantsLiveCity = false
+    var serverURL = URL(string: "http://127.0.0.1:8765")!
+    private(set) var liveCity: LiveCity?
+    private var liveInputs: (data: LiveStatic, sim: SimData, base: [Float])?
+    /// Bumped when the live city is rebuilt (a new show restarts the clock): renderers rebuild their HUD on it.
+    private(set) var liveGeneration = 0
+    /// The live feed's last /state on the runtime clock (ms) and when the feed started: the legacy fallback reads them (Q-METAL-007).
+    private(set) var lastStateMs: Double?
+    private(set) var feedStartedMs = 0.0
+    private var cityLoading = false
+
     private enum Load { case idle, loading, ready, failed(String) }
     private var load = Load.idle
     private var waiters: [(String?) -> Void] = []
@@ -155,14 +168,20 @@ final class CityRuntime {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             var assets: (MTLDevice, MTLCommandQueue, ProbeAssets)?
             var city: StaticScene?
+            var inputs: (data: LiveStatic, sim: SimData, base: [Float])?
             var why: String?
             do {
                 guard let dev = makeDevice() else { throw ProbeError("no Metal device") }
                 guard let q = dev.makeCommandQueue() else { throw ProbeError("no command queue") }
                 let shaders = ShaderCompiler(device: dev, resources: resources, sabotage: sabotage)
+                if wantsLiveCity && painterPass == nil { painterPass = PainterRenderer(resources: resources) }
                 let p = try ProbeAssets(shaders: shaders)
                 try painterPass?.prepare(shaders: shaders)
-                if wantsStaticCity { city = try StaticScene(shaders: shaders, resources: resources) }   // no city.bin, a shader error: legacy
+                if wantsStaticCity || wantsLiveCity { city = try StaticScene(shaders: shaders, resources: resources) }   // no city.bin, a shader error: legacy
+                if wantsLiveCity, let c = city {
+                    // ponytail: LiveStatic reads scene.json (5.7 MB) beside sim.json; derive it from sim.json if the start is too slow
+                    inputs = (try LiveStatic.load(gl: resources.appendingPathComponent("live/gl")), try SimData.load(from: resources), c.city.baseWindowState)
+                }
                 assets = (dev, q, p)
             } catch {
                 why = "\(error)"
@@ -171,6 +190,7 @@ final class CityRuntime {
                 if let assets {
                     device = assets.0; queue = assets.1; probe = assets.2; load = .ready
                     if let city { useStaticCity(city) }
+                    if let inputs { liveInputs = inputs; buildLiveCity() }
                 }
                 else { load = .failed(why ?? "unknown") }
                 let pending = waiters
@@ -195,14 +215,81 @@ final class CityRuntime {
     private(set) var active: [CityRenderer] = []
 
     func attach(_ r: CityRenderer) {
-        if active.isEmpty { restartClock() }
+        if active.isEmpty {
+            restartClock()
+            if liveCity != nil { buildLiveCity() }   // the clock restarted: a fresh city, as a reloaded page
+        }
         active.append(r)
-        if let f = feed { f.start() }
+        if liveCity != nil { startLiveFeed() } else if let f = feed { f.start() }
     }
 
     func detach(_ r: CityRenderer) {
         active.removeAll { $0 === r }
-        if active.isEmpty { feed?.stop() }
+        if active.isEmpty { feed?.stop(); feedRunning = false }
+    }
+
+    // ---- S8: the live city and its feed ----------------------------------------------------------------------------------
+    private func buildLiveCity() {
+        guard let inputs = liveInputs else { return }
+        let size = NSScreen.main?.frame.size ?? CGSize(width: 1728, height: 1117)   // the page's window; LiveView resizes it
+        do {
+            let city = try LiveCity(data: inputs.data, sim: inputs.sim, baseState: inputs.base, src: serverURL.absoluteString.trimmingCharacters(in: ["/"]),
+                                    width: Double(size.width), height: Double(size.height),
+                                    reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }, perf: { [unowned self] in self.nowMs() })
+            liveCity = city
+            modules = [city]
+            if painter == nil { painter = Painter() }
+            makeHUD = { LiveHUD(live: city.live) }
+            liveGeneration += 1
+            lastStateMs = nil; feedRunning = false
+            frame = SimFrame()
+            city.fill(frame)
+        } catch {
+            NSLog("DelamainLive: live city failed: %@", "\(error)")
+        }
+    }
+
+    /// The view's size in points: the page's camera fits the window (`live.fit`).
+    func resizeLive(width: Double, height: Double) { liveCity?.live.resize(width: width, height: height) }
+
+    private var feedRunning = false
+    /// viz.html `connect`: /city, then /state and the event stream; /history warms the heat and restores the alerts.
+    private func startLiveFeed() {
+        guard let city = liveCity, !feedRunning else { return }
+        feedRunning = true
+        if feed == nil { feed = Feed(base: serverURL, quietSeconds: nil) }
+        guard let f = feed else { return }
+        feedStartedMs = nowMs()
+        let generation = liveGeneration
+        f.onState = { [weak self] st in
+            guard let self, self.liveGeneration == generation else { return }
+            self.lastStateMs = self.nowMs()
+            // viz.html: a stage no project of /city knows sends the page back to /city
+            if (st.stages ?? []).contains(where: { city.live.project(machine: city.live.src, stage: $0.name, tag: "") == nil }) { self.loadCity(f, city) }
+            city.live.applyState(st)
+        }
+        f.onLine = { [weak self] ev, replayed in
+            guard let self, self.liveGeneration == generation else { return }
+            city.live.event(ev, replayed: replayed)
+        }
+        f.city { [weak self] data in
+            guard let self, self.liveGeneration == generation, self.feedRunning else { return }
+            if let data { city.live.applyCity(data) }
+            f.start()
+            f.history { lines in
+                guard self.liveGeneration == generation else { return }
+                city.live.initialize(history: lines ?? [])
+            }
+        }
+    }
+
+    private func loadCity(_ f: Feed, _ city: LiveCity) {
+        guard !cityLoading else { return }
+        cityLoading = true
+        f.city { [weak self] data in
+            self?.cityLoading = false
+            if let data { city.live.applyCity(data) }
+        }
     }
 
     func restartClock() {
@@ -246,6 +333,7 @@ final class CityRuntime {
             for m in modules { m.draw(now: simulated, painter: painter) }
             frame.soft = painter.soft; frame.sharp = painter.sharp
         }
+        liveCity?.fill(frame)
         frame.serial += 1
         frame.now = simulated
         frame.time = Float(simulated / 1000)
@@ -284,7 +372,101 @@ final class CityRuntime {
         q += "&time=\(f(Double(frame.time)))&frames=\(reports.map { $0.frames }.max() ?? 0)"
         q += "&dropped=\(reports.map { $0.dropped }.reduce(0, +))&gpu_errors=\(reports.map { $0.gpuErrors }.reduce(0, +))"
         q += "&perview=\(per)"
-        q += "&scene=\(staticScene == nil ? "card" : "static")"
+        q += "&scene=\(liveCity != nil ? "live" : staticScene == nil ? "card" : "static")"
+        if let city = liveCity {
+            q += "&flyers=\(city.aquarium.fl.count)&painter_verts=\(frame.soft.vertexCount + frame.sharp.vertexCount)"
+            q += "&state_age_ms=\(lastStateMs.map { String(Int(nowMs() - $0)) } ?? "none")"
+        }
         return q
+    }
+}
+
+// ---- S8: the whole live city ------------------------------------------------------------------------------------------------
+/// The live city as one simulation module, in the page's frame order (METAL-PORT.md, sections 3.1 and 3.7):
+/// `GPUCityLive.step` (S4 state, then runtime.js `update`: taxis, traffic, `updateWindows`, `celebrations.update`,
+/// `districtWork.update`), `GPUCityLive.draw` (`hubs.set` + `hubHeights`, S6), viz.html `sweepLanded`; once per frame the
+/// draw: runtime.js `draw` (taxis, pads, rings, beams, landings, alerts), `celebrations.draw`, `districtWork.draw`, then
+/// main.js `frame` lights the hubs (`hubLights.draw`). `fill` hands the frame's arrays to the renderer.
+final class LiveCity: SimModule {
+    let live: LiveState
+    let sim: SimData
+    let aquarium: Aquarium
+    let hubs: HubsModule
+    let ground: EffectsGround
+    let celebrations: Celebrations
+    let work: DistrictWork
+    /// growth.js `snapshot`: the /city growth was set with (`syncCity`); read by district work's feed and celebrations.
+    private final class Snapshot { var city: WorkCity? }
+    private let snapshot: Snapshot
+    private var cityVersion = -1
+
+    /// - baseState: city.bin `winState0`. width, height: the view in points, as the page's window.
+    /// - perf: `performance.now()` (the runtime clock, ms); wall: `Date.now()`.
+    init(data: LiveStatic, sim: SimData, baseState: [Float], src: String, width: Double, height: Double,
+         reduceMotion: @escaping () -> Bool, perf: @escaping () -> Double, wall: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 }) throws {
+        let live = LiveState(src: src, data: data)
+        live.reducedMotion = reduceMotion
+        live.perf = perf; live.wall = wall
+        var aq: Aquarium!
+        try live.prepare(baseState: baseState, width: width, height: height, aquarium: { aq = Aquarium(live: live, sim: sim) })
+        live.dispatcher = aq
+        let hubs = HubsModule(live: live, sim: sim)   // sets live.hubLights: HUD signs follow growth
+        // main.js hubClearance / wallsFn / hubShape / hubLifts: S6's heights drive S5's planner, walls and roofs
+        hubs.heights.onClearance = { [unowned aq, unowned hubs] id, k in
+            if let b = hubs.growth.buildings[id] { raiseClearance(aq!.planner.obstacles, b, k) }
+        }
+        hubs.heights.onWalls = { [unowned aq] in aq!.rebuildArrivalWalls() }
+        aq.hubShape = { [unowned hubs] b in hubs.heights.clearK[b.id] == nil ? b : SimBuilding(hubs.heights.hubShape(GrowthBuilding(b))) }
+        aq.hubLifts = { [unowned hubs] in hubs.heights.lifts.map { (id: $0.key, dz: $0.value) } }
+        let ground = EffectsGround(sim: sim)
+        ground.baseState = baseState
+        ground.point = { [unowned hubs] id, p in hubs.growth.point(id, p) }
+        ground.hubScale = { [unowned hubs] id in hubs.growth.hubScale(id) }
+        let snapshot = Snapshot()
+        ground.snapshot = { snapshot.city }
+        self.snapshot = snapshot
+        self.live = live; self.sim = sim; aquarium = aq; self.hubs = hubs; self.ground = ground
+        celebrations = Celebrations(ground: ground, feed: { [unowned live] in
+            [CelebrationSource(src: live.src, celebrations: live.celebrations, projects: live.projects, atLoad: Array(live.celebratedAtLoad))]
+        }, reduce: reduceMotion, replaying: { [unowned live] in live.replaying }, wall: wall)
+        work = DistrictWork(ground: ground, feed: { [unowned live] in
+            // viz.html: the source's /city and the projects of its working, not leaving cabs
+            [(city: snapshot.city, working: live.cabs.filter { $0.working && !$0.leaving }.compactMap { live.project(machine: live.src, stage: $0.stage, tag: "")?.id })]
+        }, reduce: reduceMotion)
+    }
+
+    /// viz.html `loadCity` -> `city-growth-state` -> growth.js `sync` -> main.js `setGrowth(city, false, false)`.
+    private func syncCity() {
+        guard live.cityVersion != cityVersion else { return }
+        cityVersion = live.cityVersion
+        snapshot.city = live.cityData == nil ? nil : WorkCity(projects: live.projects, plotOwners: live.plotOwners)
+        hubs.citySnapshot(plotOwners: live.plotOwners, projects: live.projects)
+    }
+
+    func update(now: Double, dt: Double) {
+        syncCity()
+        live.beginStep(now: now, dt: dt)
+        aquarium.update(now: now, dt: dt)            // ends with live.updateWindows
+        ground.windowState = live.windows?.state ?? ground.windowState
+        celebrations.update(now: now, dt: dt)
+        work.update(now: now, dt: dt)
+        hubs.update(now: now, dt: dt)                 // GPUCityLive.draw: hubs.set, hubHeights
+        live.sweepLanded()
+    }
+
+    func draw(now: Double, painter: PainterAPI) {
+        aquarium.draw(now: now, painter: painter)     // resets the painter, as runtime.js draw does
+        celebrations.draw(now: now, painter: painter)
+        work.draw(now: now, painter: painter)
+        hubs.draw(now: now, painter: painter)         // main.js frame: hubLights.draw after the runtime's calls
+    }
+
+    /// The frame's per-step arrays: windows (with the effects' writes), traffic, lift, the working districts' windows, camera.
+    func fill(_ frame: SimFrame) {
+        frame.windowState = ground.windowState
+        frame.traffic = aquarium.traffic
+        hubs.fillLift(frame)
+        ground.fill(frame)
+        frame.camera = live.cameraView()
     }
 }

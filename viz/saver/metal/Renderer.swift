@@ -96,7 +96,9 @@ final class CityRenderer {
     private let probe: ProbeAssets
     private let device: MTLDevice, queue: MTLCommandQueue
     private let dumping: Bool
-    private let hud: HUDProvider
+    private var hud: HUDProvider
+    private var hudGeneration: Int
+    private let isPreview: Bool
     private let inflight = DispatchSemaphore(value: RingLayout.slots)
 
     private var ring: MTLBuffer?, slot = 0
@@ -121,6 +123,8 @@ final class CityRenderer {
         self.instance = instance; self.runtime = runtime; self.device = device; self.queue = queue; self.probe = probe
         dumping = diagnostics
         hud = runtime.makeHUD?() ?? ProbeHUD()
+        hudGeneration = runtime.liveGeneration
+        self.isPreview = isPreview
         layer.device = device
         layer.pixelFormat = .bgra8Unorm                                              // section 3.5: blend in encoded values, as WebGL
         layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
@@ -280,7 +284,9 @@ final class CityRenderer {
         if let city = runtime.staticScene {
             // S2: the baked city at the home view of this screen, through the same encoder metal-frame uses
             let (vw, vh) = (Double(size.width), Double(size.height))
-            let cam = StaticScene.cameraUniform(StaticScene.homeCamera(width: vw, height: vh), width: vw, height: vh)
+            // S8: the live city's camera (live.cameraView); S2: the home view of this screen
+            let view = runtime.liveCity != nil ? frame.camera : StaticScene.homeCamera(width: vw, height: vh)
+            let cam = StaticScene.cameraUniform(view, width: vw, height: vh)
             city.encode(cb: cb, targets: FrameTargets(glow: glow!, temp: temp!, wide: wide!, glowDepth: glowDepth!, msaa: msaa!, depth: depth!),
                         output: drawable.texture, frame: frame, seconds: frame.now / 1000, camera: cam,
                         ring: FrameRing(buffer: ring, base: base, softOffset: softOffset, sharpOffset: sharpOffset),
@@ -366,6 +372,13 @@ final class CityRenderer {
             }
         }
 
+        // a rebuilt live city (a new show) brings a new state: the HUD follows it
+        if hudGeneration != runtime.liveGeneration, let make = runtime.makeHUD {
+            hudRoot.sublayers?.forEach { $0.removeFromSuperlayer() }
+            hud = make(); hudGeneration = runtime.liveGeneration
+            hud.attach(to: hudRoot, scale: scale, isPreview: isPreview)
+            hud.layout(size: size, scale: scale)
+        }
         // section 3.8: the labels and the Metal frame reach the screen together
         CATransaction.begin()
         CATransaction.setDisableActions(true)
