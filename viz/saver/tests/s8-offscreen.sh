@@ -104,6 +104,9 @@ check('painter streams fit the ring slot, no painter overflow', ', '.join(ring) 
 lit = {k: n for n in mf for k, n in mf[n]['fireworkBuildings']}
 check(f'S7 F4: the merge and the release light more than one building (pr-merged {lit.get("pr-merged")}, release {lit.get("release")})',
       None if lit.get('pr-merged', 0) > 1 and lit.get('release', 0) > 1 else 'snapshot not wired?')
+dw = mf['district-work-3']['work']
+check(f'district-work-3: projects working at level 3 ({sum(1 for w in dw if w[1] == 3 and w[2] >= 3)} of {len(dw)})',
+      None if any(w[1] == 3 and w[2] >= 3 for w in dw) else str(dw))
 shift = mf['firework-merge']['pointShift']
 check(f'S7 F4: growth.point moves raised hub {int(shift[0][0])} by {shift[0][2]:.2f} and leaves building {int(shift[1][0])} alone',
       None if len(shift) == 2 and abs(shift[0][2]) > 1 and shift[1][1:] == [0, 0] else str(shift))
@@ -122,7 +125,7 @@ cp "$tmp/ref/page-facts.json" "$shots/live/" 2> /dev/null
 
 echo "== mutations (each must fail more than the clean run)"
 clean=$(grep -c "^PASS" "$tmp/compare.log"); clean_crop=$(grep -c "^PASS" "$tmp/crop.log")
-for m in painter-sharp camera windows hub-lights lift; do
+for m in painter-sharp camera windows hub-lights nowork lift; do
   S8_MUTATE=$m "$tmp/s8-live" "$res" assets/gl "$tmp/ref/scene.json" "$tmp/mut-$m" > "$tmp/mut-$m.log" 2>&1 || { fail "mutation $m: s8-live failed"; continue; }
   if [ "$m" = lift ]; then   # a 7 % lower hub hides in whole frames; the hub crops see it
     # live-scene floor 40 dB (D-METAL-013 Q-B, metal-s8-2-REPORT §5; S6 frozen frames keep 45): s8-crop.py's default
@@ -131,8 +134,12 @@ for m in painter-sharp camera windows hub-lights lift; do
     n=$(grep -c "^PASS" "$tmp/crop-$m.log")
     [ "$n" -lt "$clean_crop" ] && pass "mutation lift caught by the hub crops ($n of the clean $clean_crop pass)" || fail "mutation lift not caught ($n hub crops pass, clean $clean_crop)"
   else
-    n=$(python3 saver/tests/compare.py "$tmp/ref" "$tmp/mut-$m" "$tmp/compare-$m" --kind live-scene | grep -c "^PASS")
+    python3 saver/tests/compare.py "$tmp/ref" "$tmp/mut-$m" "$tmp/compare-$m" --kind live-scene > "$tmp/compare-$m.log" 2>&1
+    n=$(grep -c "^PASS" "$tmp/compare-$m.log")
     [ "$n" -lt "$clean" ] && pass "mutation $m caught ($n of the clean $clean scenes pass)" || fail "mutation $m not caught ($n scenes pass, clean $clean)"
+    # the district work scene must see the work (review-metal-s8 F4)
+    [ "$m" = nowork ] && { grep "district-work-3" "$tmp/compare-$m.log" | grep -q "^FAIL" && pass "mutation nowork fails district-work-3" \
+      || fail "mutation nowork does not fail district-work-3: $(grep district-work-3 "$tmp/compare-$m.log")"; }
   fi
 done
 echo "   (traffic = 0 is invisible at these thresholds: s5-sim-parity compares updateRoadTraffic value for value instead)"

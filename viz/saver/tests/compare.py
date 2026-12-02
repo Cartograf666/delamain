@@ -28,9 +28,10 @@ THRESHOLDS = {   # psnr_min dB, over16_tol_pct_max % of pixels; mae_max and tile
     "static": {"psnr_min": 38.0, "over16_tol_pct_max": 0.5, "mae_max": 0.30, "tile_mae_max": 2.5},
     "painter": {"psnr_min": 32.0, "over16_tol_pct_max": 1.0, "contrib_mae_max": 0.03, "contrib_tile_mae_max": 0.5},
     "live": {"psnr_min": 32.0, "over16_tol_pct_max": 1.0},
-    # S8's whole live scenes: live plus a tile MAE limit picked on S8_MUTATE evidence (s8-live): clean scenes reach 4.76 at most
-    # (a firework), a base-state window buffer gives 6.3-28 and missing hub lights 54-135 in scenes the live limits pass
-    "live-scene": {"psnr_min": 32.0, "over16_tol_pct_max": 1.0, "tile_mae_max": 6.0},
+    # S8's whole live scenes: live plus a tile MAE limit picked on S8_MUTATE evidence (s8-live): clean scenes reach 1.55 at most
+    # (metal-s8-3), a base-state window buffer gives 6.3-28, no district work 9-17 and missing hub lights 54-135 in scenes the
+    # live limits pass; 3.0 keeps x2 to both sides (review-metal-s8 F5, D-METAL-014; it was 6.0)
+    "live-scene": {"psnr_min": 32.0, "over16_tol_pct_max": 1.0, "tile_mae_max": 3.0},
 }
 DELTA = 16
 TILE = 128

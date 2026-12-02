@@ -8,7 +8,7 @@
 // Usage: s8-live <resources> <viz/assets/gl> <scene.json> <out dir> [--bench N]
 //   Writes <capture>.png and facts.json (per capture: camera, taxi states, painter vertices, fireworks, district levels, hubs).
 //   S8_MUTATE=<name> perturbs the integration for the threshold evidence: lift (x0.93), painter-sharp (no sharp stream),
-//   traffic (0), camera (x + 2 units), windows (base state only), hub-lights (no hub draw).
+//   traffic (0), camera (x + 2 units), windows (base state only), hub-lights (no hub draw), nowork (no district work windows).
 //   --bench N: N more frames at the last capture's state, GPU ms per frame and CPU ms per simulation step and painter pass.
 import AppKit
 import Foundation
@@ -84,6 +84,7 @@ enum S8Live {
             if mutate == "traffic" { frame.traffic = frame.traffic.map { _ in 0 } }
             if mutate == "windows" { frame.windowState = scene.city.baseWindowState }
             if mutate == "camera" { frame.camera.x += 2 }
+            if mutate == "nowork" { frame.workInstances = []; frame.workState = [] }   // review-metal-s8 F4: no district work windows
             slot = (slot + 1) % RingLayout.slots
             let base = slot * RingLayout.slotBytes, bytes = ring.contents().advanced(by: base)
             frame.windowState.withUnsafeBytes { _ = memcpy(bytes + RingLayout.windows, $0.baseAddress!, $0.count) }
@@ -136,7 +137,7 @@ enum S8Live {
             // viz.html draws every frame, and drawing moves the simulation (runtime.js drawBolts fires a bolt's sparks and
             // window cascade, with live.rand(), on its first drawn frame): the painter draws every frame here too.
             if shots[f] == nil { painter.reset(); city.draw(now: perf, painter: painter); frame.camera = live.cameraView(); hud.update(frame: frame, now: perf) }
-            if tr.count == 2, f >= tr[0], f <= tr[1] { trace.append(["frame": f, "rand": live.randCalls, "fl": city.aquarium.fl.map { [$0.state, $0.x, $0.y, $0.z, $0.phase.isNaN ? 0 : $0.phase, $0.route?.duration ?? 0] as [Any] }, "celebrations": stats()]) }
+            if tr.count == 2, f >= tr[0], f <= tr[1] { trace.append(["frame": f, "rand": live.randCalls, "fl": city.aquarium.fl.map { [$0.state, $0.x, $0.y, $0.z, $0.phase.isNaN ? 0 : $0.phase, $0.route?.duration ?? 0] as [Any] }, "celebrations": stats(), "work": city.work.active.map { "\($0.id):\($0.a.level ?? 0)" }]) }
             guard let name = shots[f] else { continue }
             _ = render(perf, readBack: true)
             hud.update(frame: frame, now: perf)
@@ -151,6 +152,7 @@ enum S8Live {
                           "fireworkBuildings": city.celebrations.events.map { [$0.kind, $0.buildings.count] as [Any] },
                           "pointShift": pointShift(), "particles": city.celebrations.stats.particles,
                           "workInstances": frame.workInstances.count / 7, "litWindows": city.work.litWindows,
+                          "work": city.work.active.map { [$0.id, $0.a.level ?? 0, ($0.a.s * 1000).rounded() / 1000] as [Any] },
                           "hubs": city.hubs.heights.factors.map { "\($0.key):\($0.value)" }.sorted(),
                           "alerts": live.alerts.count, "alertOrder": live.book.ordered.map { [$0.stage, $0.t0] as [Any] },
                           "signs": live.towers.compactMap { t in t.sign.map { [t.stage, $0.x, $0.top, $0.icon] as [Any] } }, "liftedBuildings": frame.lift.filter { $0 != 0 }.count,
