@@ -78,8 +78,8 @@ for f in $FRAMES; do
     fail "$name: Metal frames rendered"; tail -10 "$tmp/metal-$name.log"; continue; fi
   refs="$refs $name"
   # shellcheck disable=SC2086
-  if python3 saver/tests/s7-work-check.py "$r" "$tmp/metal/$name" "$tmp/crop/$name" $flags7 > "$tmp/work-$name.log" 2>&1; then pass "$name: work layer (s7-work-check $flags7)"
-  else fail "$name: work layer (s7-work-check $flags7)"; fi
+  if python3 saver/tests/s7-work-check.py "$r" "$tmp/metal/$name" "$tmp/crop/$name" $flags7 > "$tmp/work-$name.log" 2>&1; then pass "$name: work layer (s7-work-check${flags7:+ $flags7})"
+  else fail "$name: work layer (s7-work-check${flags7:+ $flags7})"; fi
   sed 's/^/  /' "$tmp/work-$name.log"
   if python3 saver/tests/compare.py "$tmp/crop/$name/ref" "$tmp/crop/$name/metal" "$tmp/compare/$name" --kind live --sheet "$tmp/compare/$name/sheet.png" > "$tmp/compare-$name.log" 2>&1; then
     pass "$name: district crop, live thresholds: $(tail -1 "$tmp/compare-$name.log")"; else fail "$name: district crop, live thresholds"; fi
