@@ -312,7 +312,10 @@ function events() {
   const stages = { 'fixture-1': ['bike', 'plain', 'sport', 'van'], 'fixture-3': ['bike', 'limo', 'plain', 'sport'], 'fixture-4': ['bike', 'limo', 'plain', 'sport'],
     'fixture-6': ['bike', 'limo', 'plain', 'sport'], 'codex-backlog-20261023': ['alpha-scan', 'beta-fix'] };
   const repos = { 'fixture-1': 'claude-agent-hub', 'fixture-3': 'dolya', 'fixture-4': 'raft-ceo-workspace', 'fixture-6': 'project-estimator', 'codex-backlog-20261023': '' };
-  const names = Object.keys(stages), need = LINES - base.filter(e => e.line).length;
+  // Lines of a stage without a tower, while nothing flies yet: the legacy zone flight, whose target has no pad list, so
+  // slotFor draws among several equal slots (the random pick the slot-pick mutation must change).
+  for (const frame of [3, 8, 13]) lines.push({ frame, line: { stage: 'nowhere', repo: '', tag: 'ghost', text: `ghost ${frame}`, at: '', from: ['nowhere', 'ghost'], engine: 'claude' } });
+  const names = Object.keys(stages), need = LINES - base.filter(e => e.line).length - lines.length;
   for (let i = 0; i < need; i++) {
     const frame = 1000 + Math.floor(i * (FRAMES - 1300) / need + r() * 60), stage = names[r() * names.length | 0], roles = stages[stage], role = roles[r() * roles.length | 0];
     const k = r(), other = roles.filter(x => x !== role)[r() * (roles.length - 1) | 0];
