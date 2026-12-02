@@ -7,6 +7,63 @@ import Foundation
 /// `Math.min` / `Math.max`: a NaN operand gives NaN (Swift.min/max would return the other operand).
 @inline(__always) func jsMin(_ a: Double, _ b: Double) -> Double { a.isNaN || b.isNaN ? .nan : (b < a ? b : a) }
 @inline(__always) func jsMax(_ a: Double, _ b: Double) -> Double { a.isNaN || b.isNaN ? .nan : (b > a ? b : a) }
+/// `Math.atan2` as V8 computes it (src/base/ieee754.cc: fdlibm's e_atan2.c and s_atan.c), bit for bit. The platform's
+/// atan2 can differ by one ulp, and a taxi's heading decides the side it banks to on an exact U-turn (Δh = π).
+/// V8 is built by clang with `-ffp-contract=on`, which fuses `a + b * c` inside one C expression: the fused products
+/// below (`addingProduct`) are those, and only those. Checked bit for bit against node 22 (V8 12.4, arm64) on 100 000
+/// random pairs; unfused fdlibm misses 36 of them, the platform atan2 17 000.
+func jsAtan2(_ y: Double, _ x: Double) -> Double {
+    let pi = 3.1415926535897931160E+00, piLo = 1.2246467991473531772E-16, piO2 = 1.5707963267948965580E+00, piO4 = 7.8539816339744827900E-01
+    if x.isNaN || y.isNaN { return x + y }
+    if x == 1 { return jsAtan(y) }
+    let hx = Int32(truncatingIfNeeded: x.bitPattern >> 32), hy = Int32(truncatingIfNeeded: y.bitPattern >> 32)
+    let ix = Int(hx & 0x7fffffff), iy = Int(hy & 0x7fffffff)
+    var m = Int((hy >> 31) & 1) | Int((hx >> 30) & 2)   // 2 * sign(x) + sign(y)
+    if y == 0 { switch m { case 0, 1: return y; case 2: return pi; default: return -pi } }
+    if x == 0 { return hy < 0 ? -piO2 : piO2 }
+    if x.isInfinite {
+        if y.isInfinite { switch m { case 0: return piO4; case 1: return -piO4; case 2: return 3 * piO4; default: return -3 * piO4 } }
+        switch m { case 0: return 0; case 1: return -0.0; case 2: return pi; default: return -pi }
+    }
+    if y.isInfinite { return hy < 0 ? -piO2 : piO2 }
+    let k = (iy - ix) >> 20, z: Double
+    if k > 60 { z = piO2 + 0.5 * piLo; m &= 1 } else if hx < 0 && k < -60 { z = 0 } else { z = jsAtan(abs(y / x)) }
+    switch m {
+    case 0: return z
+    case 1: return -z
+    case 2: return pi - (z - piLo)
+    default: return (z - piLo) - pi
+    }
+}
+/// fdlibm `atan` (s_atan.c) as V8 runs it (with clang's contractions, see jsAtan2).
+func jsAtan(_ x0: Double) -> Double {
+    let atanhi = [4.63647609000806093515e-01, 7.85398163397448278999e-01, 9.82793723247329054082e-01, 1.57079632679489655800e+00]
+    let atanlo = [2.26987774529616870924e-17, 3.06161699786838301793e-17, 1.39033110312309984516e-17, 6.12323399573676603587e-17]
+    let aT = [3.33333333333329318027e-01, -1.99999999998764832476e-01, 1.42857142725034663711e-01, -1.11111104054623557880e-01,
+              9.09088713343650656196e-02, -7.69187620504482999495e-02, 6.66107313738753120669e-02, -5.83357013379057348645e-02,
+              4.97687799461593236017e-02, -3.65315727442169155270e-02, 1.62858201153657823623e-02]
+    var x = x0
+    let hx = Int32(truncatingIfNeeded: x.bitPattern >> 32), ix = Int(hx & 0x7fffffff), id: Int
+    if ix >= 0x44100000 {   // |x| >= 2^66
+        if x.isNaN { return x + x }
+        return hx > 0 ? atanhi[3] + atanlo[3] : -atanhi[3] - atanlo[3]
+    }
+    if ix < 0x3fdc0000 {   // |x| < 0.4375
+        if ix < 0x3e400000 { return x }   // |x| < 2^-27
+        id = -1
+    } else {
+        x = abs(x)
+        if ix < 0x3ff30000 {
+            if ix < 0x3fe60000 { id = 0; x = (-1.0).addingProduct(2.0, x) / (2.0 + x) } else { id = 1; x = (x - 1.0) / (x + 1.0) }
+        } else if ix < 0x40038000 { id = 2; x = (x - 1.5) / (1.0).addingProduct(1.5, x) } else { id = 3; x = -1.0 / x }
+    }
+    let z = x * x, w = z * z
+    let s1 = z * aT[0].addingProduct(w, aT[2].addingProduct(w, aT[4].addingProduct(w, aT[6].addingProduct(w, aT[8].addingProduct(w, aT[10])))))
+    let s2 = w * aT[1].addingProduct(w, aT[3].addingProduct(w, aT[5].addingProduct(w, aT[7].addingProduct(w, aT[9]))))
+    if id < 0 { return x.addingProduct(-x, s1 + s2) }
+    let r = atanhi[id] - ((-atanlo[id]).addingProduct(x, s1 + s2) - x)
+    return hx < 0 ? -r : r
+}
 /// `x || fallback` for a number: 0 and NaN are falsy.
 @inline(__always) func jsOr(_ x: Double, _ fallback: Double) -> Double { x == 0 || x.isNaN ? fallback : x }
 
@@ -68,7 +125,7 @@ enum Flight {
         var z = route.altitude
         if route.climb != 0 && s < route.climb { z = route.from + (route.altitude - route.from) * settle(s / route.climb) }
         if route.approach != 0 && route.length - s < route.approach { z = route.to + (route.altitude - route.to) * settle((route.length - s) / route.approach) }
-        return FlightPoint(x: p.x, y: p.y / 2, z: z, heading: atan2(dy, dx))
+        return FlightPoint(x: p.x, y: p.y / 2, z: z, heading: jsAtan2(dy, dx))
     }
 }
 

@@ -611,7 +611,7 @@ final class Aquarium: SimModule, LineDispatcher {
                 if u >= 1 { arrive(f, now) }
             }
             // It leans into a turn and swings round to its new side instead of mirroring in a frame.
-            let turn = f.state == "cruise" && dt != 0 ? atan2(sin(f.h - previousH), cos(f.h - previousH)) / dt : 0
+            let turn = f.state == "cruise" && dt != 0 ? jsAtan2(sin(f.h - previousH), cos(f.h - previousH)) / dt : 0
             f.bank += (jsMax(-1, jsMin(1, turn * 1.4)) - f.bank) * jsMin(1, dt * 5)
             if f.face == nil { f.face = f.dir }
             f.face! += jsMax(-dt * 4.5, jsMin(dt * 4.5, f.dir - f.face!))

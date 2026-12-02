@@ -147,6 +147,10 @@ struct S5Dump {
             }
             return steps
         }
+        // bit patterns both ways (hex of the IEEE double): Foundation's JSON parser can round a long decimal by an ulp
+        func dn(_ v: Any) -> Double { Double(bitPattern: UInt64(v as! String, radix: 16)!) }
+        func hex(_ v: Double) -> String { let h = String(v.bitPattern, radix: 16); return String(repeating: "0", count: 16 - h.count) + h }
+        out["atan2"] = (I["atan2"] as! [[Any]]).map { c in hex(jsAtan2(dn(c[0]), dn(c[1]))) }
         out["sort"] = (I["sort"] as! [[NSNumber]]).map { c -> [Any] in
             let rng = Mulberry(c[0].uint32Value)
             var calls = 0, a = Array(0..<c[1].intValue)

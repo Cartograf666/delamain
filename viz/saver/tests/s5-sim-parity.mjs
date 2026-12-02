@@ -114,7 +114,7 @@ if (!reduce) {
   const r = mulberry(5005), U = (a, b) => a + r() * (b - a), I = n => r() * n | 0, pick = L => L[I(L.length)];
   const pads = S.pads.map(p => [p[5][0], p[5][1]]), n = 200;
   const flight = api.flight;
-  const input = { sim: simPath, plan: [], ceiling: [], canLand: [], settle: [], traffic: [], walls: [], arrival: [], landing: [], sort: [] };
+  const input = { sim: simPath, plan: [], ceiling: [], canLand: [], settle: [], traffic: [], walls: [], arrival: [], landing: [], sort: [], atan2: [] };
   for (let i = 0; i < n; i++) {
     const near = r() < .6, from = near ? pick(pads) : [U(0, 1800), U(0, 780)], to = near ? pick(pads) : [U(0, 1800), U(0, 780)];
     input.plan.push({ from, to, height: U(0, 40), targetHeight: U(0, 40), speed: U(38, 150), heading: r() < .25 ? U(-Math.PI, Math.PI) : null,
@@ -133,6 +133,8 @@ if (!reduce) {
     let t = 0;
     input.landing.push({ ops: Array.from({ length: 12 }, () => { t += U(0, 400); return r() < .6 ? { now: t, admit: ['delivery', 'return', 'patrol'][I(3)] } : { now: t }; }) });
     input.sort.push([I(2 ** 31), I(64)]);
+    const e = () => [0, -0, 1, -1, Infinity, -Infinity, NaN, 1e-300, 1e300][I(9)], v = () => r() < .1 ? e() : (r() - .5) * 10 ** (I(13) - 6);
+    for (let k = 0; k < 50; k++) input.atan2.push([v(), v()]);
   }
   const js = { plan: [], ceiling: [], canLand: [], settle: [], traffic: [], walls: [], arrival: [], landing: [], sort: [] };
   for (const c of input.plan) {
@@ -161,6 +163,10 @@ if (!reduce) {
   });
   js.sort = input.sort.map(([seed, len]) => { const rng = mulberry(seed); let calls = 0; const a = Array.from({ length: len }, (_, i) => i);
     a.sort(() => { calls++; return rng() - .5; }); return [a, calls]; });
+  // bit patterns both ways: Foundation's JSON parser can round a 17-digit decimal to the neighbouring double
+  const bits = v => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, v); return d.getBigUint64(0).toString(16).padStart(16, '0'); };
+  js.atan2 = input.atan2.map(([y, x]) => bits(Math.atan2(y, x)));
+  input.atan2 = input.atan2.map(p => p.map(bits));
   const sw = run('func', input);
   check('flight.plan: route, climb/approach arcs, duration on 200 random trips (1e-9)', diff(js.plan.map(p => p.route), sw.plan.map(p => p.route), 1e-9, 'plan'));
   check('flight.sample: x, y, z, heading at 11 progress values per route (1e-9)', diff(js.plan.map(p => p.sample), sw.plan.map(p => p.sample), 1e-9, 'sample'));
@@ -170,6 +176,7 @@ if (!reduce) {
   check('lighting.createArrivalWalls on 200 buildings: faces, layers, gains (1e-9)', diff(js.walls, sw.walls, 1e-9, 'walls'));
   check('lighting.arrivalFrame: per-building scale and each beam gain/pulse/wall/pulseLight, 200 sets x 6 times (1e-9)', diff(js.arrival, sw.arrival, 1e-9, 'arrival'));
   check('lighting.landing admit/frame/envelope: 200 sequences of 12 operations (1e-9)', diff(js.landing, sw.landing, 1e-9, 'landing'));
+  check('Math.atan2 as V8 (fdlibm) on 10 000 pairs with zeros, infinities, NaN (exact bits)', diff(js.atan2, sw.atan2, 0, 'atan2'));
   check('V8 Array.prototype.sort with a random comparator, 200 arrays of 0..63: order and comparator calls (exact)', diff(js.sort, sw.sort, 0, 'sort'));
 }
 
@@ -187,8 +194,9 @@ const fixture = n => json(`saver/tests/fixtures/${n}`);
 const scenario = fixture('scenario.json');
 const cityData = fixture('city.json');
 cityData.projects.push(...scenario.cityPatch.projects);
-// Review round 1 (hand-written, the recorded files stay as they are): two territories own the plots under riviera landing
-// pads (fixture-1: pads 36, 31, 35 and a reserved 30; fixture-4: pads 34, 37, 32), so their working cabs patrol; one
+// Review round 1 (hand-written, the recorded files stay as they are): three territories own the plots under landing pads
+// (riviera: fixture-1 pads 36, 31, 35, 33; fixture-4 pads 34, 37, 32, 30; core: fixture-6 pads 10, 6, 0, 9; a reserved
+// plot under core pad 4 stays nobody's slot), so their working cabs patrol, with enough free slots for the pick to matter; one
 // project closed (no territory, no hub lot), one dim (light .1: silent, slower turnaround). At CITY_FRAME a new /city
 // object closes one more project (its stage closed by patch-2, its cabs still in town) and dims a patrolling territory:
 // both sides must rebuild. The page throws (ensureCab, worldOf: st.hub.lot is null) when /state or a journal line reaches
@@ -196,8 +204,9 @@ cityData.projects.push(...scenario.cityPatch.projects);
 // backlog-alpha (its stage's hub stands on backlog-beta's plot; alpha- lines get no territory) and fixture-5's.
 const proj = (c, id) => c.projects.find(p => p.id === id);
 const own = (c, owner, ids, reserved = false) => { for (const o of c.plotOwners) if (ids.includes(o.id)) Object.assign(o, { owner, reserved }); };
-own(cityData, '/fixture/claude-agent-hub', [351, 408, 1925]); own(cityData, '/fixture/claude-agent-hub', [403], true);
-own(cityData, '/fixture/raft-ceo-workspace', [1817, 1830, 2036]);
+own(cityData, '/fixture/claude-agent-hub', [351, 408, 1925, 2061]); own(cityData, '/fixture/claude-agent-hub', [2177], true);
+own(cityData, '/fixture/raft-ceo-workspace', [1817, 1830, 2036, 403]);
+own(cityData, '/fixture/project-estimator', [425, 2154, 480, 2692]);
 proj(cityData, '/fixture/backlog-alpha').closed = true; proj(cityData, '/fixture/dolya').light = .1;
 const cityLater = structuredClone(cityData), CITY_FRAME = 3600;
 proj(cityLater, '/fixture/claude-agent-hub').light = .1; proj(cityLater, '/fixture/personal-fin-assistant').closed = true;
