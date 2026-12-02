@@ -4,7 +4,7 @@
 #   simulation: per-frame taxis (state, x, y, z, phase, route duration to 1e-9), firework stats and live.rand() call counts equal
 #               over every frame; cameras equal at each capture; no page errors; the painter fits its ring slot
 #   S7 F4:      the merge and the release light more than one building; growth.point moves a raised hub, not a plain building
-#   pixels:     compare.py --kind live-scene on each capture, s8-crop.py (raised hubs >= 45 dB), contact sheet
+#   pixels:     compare.py --kind live-scene on each capture, s8-crop.py (raised hubs >= 40 dB, see its docstring), contact sheet
 #   mutations:  each S8_MUTATE perturbation must fail more scenes (or hub crops, for lift) than the clean run
 # Usage: s8-offscreen.sh [--live-only] [<shots dir>]   (--live-only skips the slice suites)
 # Exit 0 = all pass, 1 = a check failed, 3 = incomplete (node, swiftc, python3, Chrome or Playwright missing).
@@ -102,6 +102,7 @@ mkdir -p "$shots/live"
 python3 saver/tests/compare.py "$tmp/ref" "$tmp/metal" "$tmp/compare" --kind live-scene --sheet "$shots/live/sheet.png" > "$tmp/compare.log" 2>&1
 grep -E "^(PASS|FAIL)" "$tmp/compare.log"
 grep -q "^FAIL" "$tmp/compare.log" && fail "live scenes (compare.py --kind live-scene)" || pass "live scenes: $(tail -1 "$tmp/compare.log")"
+# live-scene hub-crop floor 40 dB (D-METAL-013 Q-B, metal-s8-2-REPORT §5; S6 frozen frames keep 45): s8-crop.py's default
 python3 saver/tests/s8-crop.py "$tmp/ref" "$tmp/metal" > "$tmp/crop.log" 2>&1 && pass "hub crops: $(tail -1 "$tmp/crop.log")" \
   || { grep "^FAIL" "$tmp/crop.log"; fail "hub crops: $(tail -1 "$tmp/crop.log")"; }
 cp "$tmp/compare.log" "$tmp/crop.log" "$tmp/metal/facts.json" "$shots/live/" 2> /dev/null
@@ -112,7 +113,10 @@ clean=$(grep -c "^PASS" "$tmp/compare.log"); clean_crop=$(grep -c "^PASS" "$tmp/
 for m in painter-sharp camera windows hub-lights lift; do
   S8_MUTATE=$m "$tmp/s8-live" "$res" assets/gl "$tmp/ref/scene.json" "$tmp/mut-$m" > "$tmp/mut-$m.log" 2>&1 || { fail "mutation $m: s8-live failed"; continue; }
   if [ "$m" = lift ]; then   # a 7 % lower hub hides in whole frames; the hub crops see it
-    n=$(python3 saver/tests/s8-crop.py "$tmp/ref" "$tmp/mut-$m" | grep -c "^PASS")
+    # live-scene floor 40 dB (D-METAL-013 Q-B, metal-s8-2-REPORT §5; S6 frozen frames keep 45): s8-crop.py's default
+    python3 saver/tests/s8-crop.py "$tmp/ref" "$tmp/mut-$m" > "$tmp/crop-$m.log"
+    grep -E "^(PASS|FAIL) " "$tmp/crop-$m.log" | sed "s/^/   lift: /"   # per hub, which boxes the lift moves below the floor
+    n=$(grep -c "^PASS" "$tmp/crop-$m.log")
     [ "$n" -lt "$clean_crop" ] && pass "mutation lift caught by the hub crops ($n of the clean $clean_crop pass)" || fail "mutation lift not caught ($n hub crops pass, clean $clean_crop)"
   else
     n=$(python3 saver/tests/compare.py "$tmp/ref" "$tmp/mut-$m" "$tmp/compare-$m" --kind live-scene | grep -c "^PASS")

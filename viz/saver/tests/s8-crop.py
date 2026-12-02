@@ -2,13 +2,17 @@
 """Hub crop check for the S8 live scenes (METAL-PORT.md 5.3: PSNR >= 45 dB on the raised hubs; s6-crop.py's idea). Whole-frame
 thresholds let a wrong hub height pass, so this compares each open hub's raised box (page-facts.json `hubBoxes`, device px, written
 by live-ref.cjs from the page's own hubs.geometry and camera). Boxes clipped by the view edge to less than 48 px a side are skipped.
+Floor: 40 dB for these live scenes (hub decision D-METAL-013 Q-B; S6's frozen frames keep 45). Evidence in the hub's
+coordinator/work/metal-s8-2-REPORT.md §5: with a fractional, moving camera 45 dB is the live-frame noise level (control boxes of
+the same sizes away from the hubs: median 43.94 dB, 20 of 30 below 45; clean hub boxes min 40.86), while lift x0.93 drops the
+lifted hubs to 35.6-39.7 dB.
 Usage: s8-crop.py <ref dir> <metal dir> [--floor dB]. Prints one line per box; exit 0 when every box reaches the floor, 1 otherwise."""
 import argparse, json, math, os
 import numpy as np
 from PIL import Image
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("ref"); ap.add_argument("metal"); ap.add_argument("--floor", type=float, default=45.0)
+    ap = argparse.ArgumentParser(); ap.add_argument("ref"); ap.add_argument("metal"); ap.add_argument("--floor", type=float, default=40.0)
     a = ap.parse_args()
     facts = json.load(open(os.path.join(a.ref, "page-facts.json")))["facts"]
     bad = checked = 0
