@@ -194,9 +194,10 @@ final class Aquarium: SimModule, LineDispatcher {
         heat = Array(repeating: 0, count: names.count)
         for p in sim.plots where p.building != nil { buildingPlots[p.building!] = p.id }
         for p in sim.plots { plotGround[p.id] = SIMD2(p.ground[0], p.ground[1]) }
-        plain = live.data.pads.map { AqPad(kind: .plain, p: $0.p, g: $0.g, d: $0.district, h: $0.height, k: $0.kind) }
-        byD = (0..<N).map { d in plain.filter { $0.d == d } }
-        owner = plain.dropFirst().reduce(plain[0]) { $1.h > $0.h ? $1 : $0 }
+        let plain = live.data.pads.map { AqPad(kind: .plain, p: $0.p, g: $0.g, d: $0.district, h: $0.height, k: $0.kind) }
+        let byD = (0..<live.data.names.count).map { d in plain.filter { $0.d == d } }
+        let owner = plain.dropFirst().reduce(plain[0]) { $1.h > $0.h ? $1 : $0 }
+        self.plain = plain; self.byD = byD; self.owner = owner
         mainPad = byD.enumerated().map { d, L in
             if d == 0 { return owner }
             if let n = L.first(where: { $0.k.hasPrefix("n:") && !["n:la", "n:sm", "n:in"].contains(where: $0.k.hasPrefix) && $0.h > 3 }) { return n }
