@@ -142,7 +142,8 @@ enum S8Live {
                           "fireworks": city.celebrations.events.map { $0.kind }, "particles": city.celebrations.stats.particles,
                           "workInstances": frame.workInstances.count / 7, "litWindows": city.work.litWindows,
                           "hubs": city.hubs.heights.factors.map { "\($0.key):\($0.value)" }.sorted(),
-                          "alerts": live.alerts.count, "liftedBuildings": frame.lift.filter { $0 != 0 }.count])
+                          "alerts": live.alerts.count, "alertOrder": live.book.ordered.map { [$0.stage, $0.t0] as [Any] },
+                          "signs": live.towers.compactMap { t in t.sign.map { [t.stage, $0.x, $0.top, $0.icon] as [Any] } }, "liftedBuildings": frame.lift.filter { $0 != 0 }.count])
             print("wrote \(name).png frame \(f) camera \(v) flyers \(city.aquarium.fl.count) painter \(frame.soft.vertexCount)+\(frame.sharp.vertexCount)")
         }
         var result: [String: Any] = ["facts": facts, "trace": trace]

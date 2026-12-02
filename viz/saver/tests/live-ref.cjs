@@ -95,13 +95,15 @@ fs.writeFileSync(path.join(out, 'scene.json'), JSON.stringify(scene));
         if (!shot) return null;
         return {png: document.getElementById('gpu-city').toDataURL('image/png'), camera: live.cameraView(),
           flyers: aq.fl.map(q => q.state), fl: aq.fl.map(q => [q.state, +q.x.toFixed(2), +q.y.toFixed(2), +q.z.toFixed(2)]),
-          celebrations: aq.celebrations?.stats ? {...aq.celebrations.stats} : null, painter: live.gpu.painter.vertices ?? null};
+          celebrations: aq.celebrations?.stats ? {...aq.celebrations.stats} : null, painter: live.gpu.painter.vertices ?? null,
+          signs: [...towers.values()].filter(t => t.sign).map(t => [t.stage, t.sign.x, t.sign.top, t.sign.icon]),
+          alerts: [...live.alerts.entries.values()].map(E => [E.stage, E.t0])};
       }, {f, list: byFrame.get(f) || [], shot: shots.has(f), tr: f >= ta && f <= tb, src: ORIGIN});
       if (f >= ta && f <= tb && r) trace.push({frame: f, rand: r.rand, fl: r.fl, celebrations: r.celebrations});
       if (r && r.png) {
         const name = shots.get(f);
         fs.writeFileSync(path.join(out, `${name}.png`), Buffer.from(r.png.split(',')[1], 'base64'));
-        facts.push({name, frame: f, camera: r.camera, flyers: r.flyers, fl: r.fl, celebrations: r.celebrations, painter: r.painter});
+        facts.push({name, frame: f, camera: r.camera, flyers: r.flyers, fl: r.fl, celebrations: r.celebrations, painter: r.painter, signs: r.signs, alerts: r.alerts});
         console.log(`wrote ${name}.png frame ${f} camera ${JSON.stringify(r.camera)} flyers ${r.flyers.length}`);
       }
     }
