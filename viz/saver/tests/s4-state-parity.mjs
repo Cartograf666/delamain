@@ -50,7 +50,7 @@ const VIZ = ['qs', 'MAP', 'LIVE', 'UI', 'SOURCES', 'ASSET', 'STRINGS', 'ruPlural
   'TINT', 'REPO_HOME', 'SPARE', 'G', 'machines', 'towers', 'cabs', 'beams', 'owner', 'repoDistrict', 'lastLive', 'keyOf', 'engineColor',
   'districtFor', 'ensureStage', 'placeHubs', 'ensureCab', 'land', 'sweepLanded', 'applyState', 'cam', 'K', 'FOLLOW_KEY', 'followOn',
   'followPref', 'manual', 'ZMIN', 'clamp', 'isoRaw', 'P', 'unit', 'focus', 'pinned', 'demoCabs', 'onMap', 'clampCam', 'moveCamera', 'resolve', 'worldOf',
-  'layerCity', 'fly', 'cityProject', 'loadCity', 'counts', 'hud'];
+  'hover', 'layerCity', 'fly', 'cityProject', 'loadCity', 'counts', 'hud'];
 const mapcity = read('assets/map/mapcity.js');
 const MAPCITY = ['toSource', 'world', 'project', 'fade', 'path', 'makeBox'].map(n => grab(mapcity, n, true)).join('\n');
 const main = read('assets/gl/main.js');
@@ -106,7 +106,10 @@ return {mainPad,owner,heat,fl:[],dispatch(d,now,role,key){__dispatches.push([d,r
 function __gpu(S){const depth=l=>.75-1.5*l/S.maxLayer;
 ${windowsCode}
 ${grab(main, 'buildingAt')}
-return {painter:{preload(){}},roadPaths:[],scene:S,windowState:new Float32Array(states),baseWindowCount:S.windows.length,buildingAt};}
+// S6: what live.js draw() hands to the hub lights and to hubHeights is recorded, nothing else of the hubs runs here (S6 owns its parity)
+const __hubs={set:[],heights:[]};
+return {painter:{preload(){}},roadPaths:[],scene:S,windowState:new Float32Array(states),baseWindowCount:S.windows.length,buildingAt,
+  hubs:{set(l){__hubs.set=l.map(h=>({building:h.building,colour:h.colour,questions:h.questions}));}},hubHeights(l){__hubs.heights=l.map(h=>({building:h.building,ctx:h.ctx,open:h.open}));},select(){},__hubs};}
 async function __run(I){
   W=I.viewport[0];H=I.viewport[1];__clock.perf=0;__clock.wall=I.wallStart;
   const src=SOURCES[0],gpu=__gpu(I.scene);
@@ -125,6 +128,7 @@ async function __run(I){
     hubs:[...towers.values()].map(t=>({key:t.key,stage:t.stage,open:t.open??null,title:t.title??'',ctx:t.ctx??0,questions:t.questions??0,
       project:t.lot?t.project:null,district:t.lot?t.district:null,building:t.lot?gpu.buildingAt(...t.lot.pad.g).id:null,
       lot:t.lot?{x:t.lot.x,y:t.lot.y,lift:t.lot.lift,pad:{p:t.lot.pad.p,g:t.lot.pad.g,d:t.lot.pad.d,k:t.lot.pad.k,h:t.lot.pad.h}}:null})),
+    hubDraw:(()=>{live.draw();return {set:gpu.__hubs.set,heights:gpu.__hubs.heights};})(),
     cabs:[...cabs.values()].map(c=>({key:c.key,role:c.role,engine:c.engine,model:c.model??null,working:c.working??null,leaving:!!c.leaving,x:c.x,y:c.y})),
     heat:Object.fromEntries(DISTRICTS.map(d=>[d.id,live.model.heat(d.id)])),
     hubHeat:Object.fromEntries([...live.hubHeat].map(([k,v])=>[k,[v.h,v.at]])),
@@ -248,6 +252,7 @@ for (const phase of phases) {
   };
   const p = phase.name + ': ';
   check(p + 'stages, hubs (building, ctx, questions, place), cabs, counts, celebrations (exact; positions 1e-9)', firstFrame(['stages', 'hubs', 'cabs', 'counts', 'celebrations', 'atLoad'], 1e-9));
+  check(p + 'hub list handed to hubs.set and hubHeights by live.js draw(): building, colour, questions, ctx (exact; S6)', firstFrame(['hubDraw'], 0));
   check(p + 'project of a stage, including codex-backlog-20261023 by tag prefix (exact)', firstFrame(['projects'], 0));
   check(p + 'district heat and hub heat (1e-9)', firstFrame(['heat', 'hubHeat'], 1e-9));
   check(p + 'open alerts: restored from /history, QUESTION / BLOCKED / failed EXIT and their answers (exact)', firstFrame(['alerts'], 0));
@@ -271,6 +276,10 @@ check('coverage: alerts restored from /history (a QUESTION and a failed EXIT) in
   restored.every(k => k.includes('QUESTION') && k.includes('STOP')) ? null : JSON.stringify(restored));
 check('coverage: the tower-window rate is below 1 on some frames of the cold phase',
   coverage.cold && coverage.cold.cov.rateBelow1 > 0 ? null : `cold rate ${coverage.cold?.cov.rateMin}..${coverage.cold?.cov.rateMax}`);
+
+check('coverage: live.js draw() lists hubs with ctx > 0 and with open questions in every phase (S6)',
+  Object.entries(coverage).map(([n, js]) => { const l = js.frames.flatMap(f => f.hubDraw.heights.map(h => h.ctx)), q = js.frames.flatMap(f => f.hubDraw.set.map(h => h.questions));
+    return l.some(c => c > 0) && q.some(c => c > 0) ? null : `${n}: ctx>0 ${l.some(c => c > 0)}, questions>0 ${q.some(c => c > 0)} in ${l.length} listed hubs`; }).find(Boolean) ?? null);
 
 // sources the port follows: a changed hash means the port is behind, not that the build is broken
 for (const file of ['LiveState.swift', 'Camera.swift', 'Windows.swift']) {

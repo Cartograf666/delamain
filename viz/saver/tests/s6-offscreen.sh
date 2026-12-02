@@ -44,6 +44,21 @@ mutate() {
   if node saver/tests/s6-parity.mjs --bin "$tmp/m/s6-dump" --res "$res" > "$tmp/mutation-$1.log" 2>&1; then
     fail "mutation=$1 is caught"; else pass "mutation=$1 is caught: $(grep -m1 '^FAIL' "$tmp/mutation-$1.log" | cut -c1-150)"; fi
 }
+# the same for what the S4 parity compares (the hub list live.js draw() hands out): a mutated s4-dump must fail s4-state-parity
+mutate_s4() {
+  rm -rf "$tmp/m4"; mkdir -p "$tmp/m4"; cp -R saver "$tmp/m4/saver"
+  perl -0pi -e "$3" "$tmp/m4/saver/$2"
+  if cmp -s "saver/$2" "$tmp/m4/saver/$2"; then fail "mutation=$1 applies to saver/$2"; return; fi
+  # shellcheck disable=SC2086
+  (cd "$tmp/m4" && swiftc $flags $frameworks saver/*.swift saver/metal/*.swift saver/tests/s4-dump.swift -o s4-dump) > "$tmp/m4.log" 2>&1 \
+    || { fail "mutation=$1 compiles"; tail -5 "$tmp/m4.log"; return; }
+  if node saver/tests/s4-state-parity.mjs --bin "$tmp/m4/s4-dump" > "$tmp/mutation-$1.log" 2>&1; then
+    fail "mutation=$1 is caught (s4-state-parity)"; else pass "mutation=$1 is caught (s4-state-parity): $(grep -m1 '^FAIL' "$tmp/mutation-$1.log" | cut -c1-150)"; fi
+}
+mutate_s4 module-list-ctx metal/Hubs.swift 's/ctx: Double\(\$0\.ctx\)\)/ctx: Double(\$0.ctx) + 1)/'
+mutate_s4 module-list-questions metal/Hubs.swift 's/questions: t\.questions\) \}/questions: 0) }/'
+mutate module-lights metal/Hubs.swift 's/        lights\.set\(list\.lights\)\n//'
+mutate module-sign-anchor metal/LiveState.swift 's/if let lights = hubLights \{/if false, let lights = hubLights {/'
 mutate height-factor metal/Hubs.swift 's/15 \+ 9 \* t\)/15 + 0 * t)/'
 mutate height-cap metal/Hubs.swift 's/0\.9 \* ownerHeight/0.95 * ownerHeight/'
 mutate clearance-on-rise metal/Growth.swift 's/if target > \(clearK\[id\] \?\? 1\) \{/if false {/'
@@ -73,24 +88,33 @@ if [ -d "$pw/playwright" ] && [ -x "/Applications/Google Chrome.app/Contents/Mac
     if python3 saver/tests/compare.py "$tmp/ref" "$tmp/metal" "$tmp/compare" --kind live --sheet "$tmp/compare/sheet.png" > "$tmp/compare.log" 2>&1; then pass "four hubs, two moments each, pass the live thresholds"
     else fail "four hubs pass the live thresholds"; fi
     grep -E '^(PASS|FAIL) ' "$tmp/compare.log" | sed 's/^/  /'
-    # the whole-frame thresholds cannot see a wrong hub height (hub = small part of the frame): add the hub-centred crop
+    # the whole-frame thresholds cannot see a wrong hub height (the hub is a small part of the frame): the hub crop (the raised box plus a
+    # margin, from spec.json) must hold >= 45 dB on all eight frames
     if python3 saver/tests/s6-crop.py "$tmp/ref" "$tmp/metal" > "$tmp/crop.log" 2>&1; then pass "hub crop of the four hubs, two moments each (>= 45 dB)"; else fail "hub crop of the four hubs"; fi
     sed 's/^/  /' "$tmp/crop.log"
-    # negative control: lift 0 (hubs left at their plain height) must fail the same thresholds
+    # negative controls and frame mutations with per-frame expectations: exactly these views must fall below the crop floor, the rest must hold it
+    frame_control() {   # name | views that must fail | frames dir
+      if python3 saver/tests/s6-crop.py "$tmp/ref" "$3" --expect-fail "$2" > "$tmp/ctl-$1.log" 2>&1; then pass "$1: exactly [$2] fall below the crop floor"
+      else fail "$1: exactly [$2] fall below the crop floor"; sed 's/^/  /' "$tmp/ctl-$1.log"; fi
+    }
+    frame_mutation() {  # name | file under saver/ | perl substitution | views that must fail
+      rm -rf "$tmp/fm-$1"; mkdir -p "$tmp/fm-$1"; cp -R saver "$tmp/fm-$1/saver"
+      perl -0pi -e "$3" "$tmp/fm-$1/saver/$2"
+      if cmp -s "saver/$2" "$tmp/fm-$1/saver/$2"; then fail "frame mutation=$1 applies to saver/$2"; return; fi
+      # shellcheck disable=SC2086
+      if (cd "$tmp/fm-$1" && swiftc $flags $frameworks saver/*.swift saver/metal/*.swift saver/tests/s6-frame.swift -o s6-frame) > "$tmp/fm-$1.log" 2>&1; then
+        "$tmp/fm-$1/s6-frame" "$res" "$tmp/fm-$1/metal" "$tmp/ref/spec.json" > /dev/null 2>&1
+        frame_control "frame mutation=$1" "$4" "$tmp/fm-$1/metal"
+      else fail "frame mutation=$1 compiles"; tail -5 "$tmp/fm-$1.log"; fi
+    }
+    # lift 0 (hubs left at their plain height): every frame whose factor is not 1 must fail (fresh 1.5, 175k 2.0, 350k 2.4; closed is 1)
     S6_NOLIFT=1 "$tmp/s6-frame" "$res" "$tmp/nolift" "$tmp/ref/spec.json" > /dev/null 2>&1
-    if python3 saver/tests/compare.py "$tmp/ref" "$tmp/nolift" "$tmp/compare-nolift" --kind live > "$tmp/nolift.log" 2>&1; then fail "negative control: lift 0 fails the thresholds"
-    else pass "negative control: lift 0 fails the thresholds ($(grep -c '^FAIL' "$tmp/nolift.log") of 8 frames)"; fi
-    if python3 saver/tests/s6-crop.py "$tmp/ref" "$tmp/nolift" > "$tmp/nolift-crop.log" 2>&1; then fail "negative control: lift 0 fails the hub crop"
-    else pass "negative control: lift 0 fails the hub crop ($(grep -c '^FAIL' "$tmp/nolift-crop.log") of 8 frames)"; fi
-    # mutation: the height factor ignores the context in the port (1.5x for every hub), drawn in the real pipeline
-    rm -rf "$tmp/m"; mkdir -p "$tmp/m"; cp -R saver "$tmp/m/saver"
-    perl -0pi -e 's/15 \+ 9 \* t\)/15 + 0 * t)/' "$tmp/m/saver/metal/Hubs.swift"
-    # shellcheck disable=SC2086
-    if (cd "$tmp/m" && swiftc $flags $frameworks saver/*.swift saver/metal/*.swift saver/tests/s6-frame.swift -o s6-frame) > "$tmp/m.log" 2>&1; then
-      "$tmp/m/s6-frame" "$res" "$tmp/m/metal" "$tmp/ref/spec.json" > /dev/null 2>&1
-      if python3 saver/tests/s6-crop.py "$tmp/ref" "$tmp/m/metal" > "$tmp/mutation-frame.log" 2>&1; then fail "mutation=height-factor is caught by the hub crop"
-      else pass "mutation=height-factor is caught by the hub crop ($(grep -c '^FAIL' "$tmp/mutation-frame.log") of 8 frames)"; fi
-    else fail "mutation=height-factor (frames) compiles"; tail -5 "$tmp/m.log"; fi
+    frame_control "negative control: lift 0" "fresh,175k-question,350k" "$tmp/nolift"
+    python3 saver/tests/compare.py "$tmp/ref" "$tmp/nolift" "$tmp/compare-nolift" --kind live > "$tmp/nolift.log" 2>&1
+    echo "INFO lift 0 against the whole-frame live thresholds: $(grep -c '^FAIL' "$tmp/nolift.log") of 8 frames fail (not an expectation: see the report)"
+    frame_mutation height-factor metal/Hubs.swift 's/15 \+ 9 \* t\)/15 + 0 * t)/' "175k-question,350k"                     # the context is ignored: 1.5x for all
+    frame_mutation factor-rounding metal/Hubs.swift 's/\.rounded\(\.toNearestOrAwayFromZero\) \/ 10/.rounded(.down) \/ 10/' "175k-question"   # 1.9x instead of 2.0x
+    frame_mutation lift-scale metal/Growth.swift 's/Float\(liftCoefficient\(b\.id\)\)/Float(liftCoefficient(b.id) * 0.93)/' "fresh,175k-question,350k"
     mkdir -p "$shots/ref" "$shots/metal" "$shots/compare"
     cp "$tmp/ref"/*.png "$tmp/ref/spec.json" "$shots/ref/"; cp "$tmp/metal"/*.png "$shots/metal/"; cp "$tmp/compare"/* "$shots/compare/" 2>/dev/null
   else fail "s6-frame renders the four hubs"; tail -5 "$tmp/render.log"; fi

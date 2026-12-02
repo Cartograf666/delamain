@@ -113,6 +113,14 @@ for (const [i, c] of [[0, false], [250, false], [500, false], [777, false], [150
   input.draw.push({ hubs, hubScales: i % 2 ? hubBuildings.slice(0, 5).map((b, j) => [b.id, [2.4, 1.5, 1, 2, 1.8][j]]) : [], now: c[0], reduced: c[1] });
 }
 
+// HubsModule on the S4 fixture: the same city, state and viewport the S4 parity runs (scenario.json cityPatch), no events
+{
+  const scenario = json('saver/tests/fixtures/scenario.json'), cityData = json('saver/tests/fixtures/city.json');
+  cityData.projects.push(...scenario.cityPatch.projects);
+  input.module = { gl: path.join(viz, 'assets/gl'), src: 'http://fixture', city: cityData, state: json('saver/tests/fixtures/state.json'),
+    viewport: scenario.viewport, t0: 20000, dtMs: 1000 / 60, steps: 60 * 20 };
+}
+
 // ---- the page's side ------------------------------------------------------------------------------------------------------
 const flat = pts => pts.flat();
 const geom = G => G && [G.id, G.height, G.layer, flat(G.roof), G.centre, G.width, G.base, G.tip, G.spire, G.column, G.walls.map(f => [f.layer, flat(f.points)]), G.ground, G.radius];
@@ -139,8 +147,9 @@ function recorder() {
 const slice = main.slice(main.indexOf('const HUB_RISE_MS='), main.indexOf('function growthGround('));
 if (!slice.includes('function hubHeights(')) throw Error('hubHeights not found in main.js');
 const buildingAtLine = /^const buildingAt=.*$/m.exec(main)[0];
+let lastGrowth = null;
 function runHeights(spec) {
-  const growth = growthModel({ plotOwners: city.plotOwners, projects: city.projects.map(p => p.id) }, []);
+  const growth = lastGrowth = spec.plain ? growthModel({ plotOwners: [], projects: [] }, []) : growthModel({ plotOwners: city.plotOwners, projects: city.projects.map(p => p.id) }, []);
   const flight = createFlightPlanner(S.buildings), log = { clr: [], walls: 0, moved: 0 };
   const motion = { matches: spec.reduced };
   const body = `let wallsFn=null;const windows=[],instanceBuffer=null,depth=()=>0;${buildingAtLine}\n${slice}\nreturn {hubHeights,hubState,hubLifts,clearK};`;
@@ -236,12 +245,31 @@ check(`raiseClearance: ${expected.clearance.before.length} obstacles, ${input.cl
 for (const [i, c] of input.lifts.entries()) {
   check(`lift[] against growth.point, all ${S.buildings.length} buildings: ${c.name}`, firstDiff(expected.lifts[i], actual.lifts[i].points, `lifts[${i}]`));
 }
-check('lift[] is the Float32 of the coefficient the points were checked with', actual.lifts.every(l => l.floatOk) ? null : 'a lift entry differs from Float(coefficient)');
+// Swift-internal consistency, not a JS comparison: fillLift writes Float(liftCoefficient) and growth.point equals liftPoint with that coefficient
+check('Swift-internal: lift[] is Float(liftCoefficient) and growth.point agrees with liftPoint (not compared with JS)', actual.lifts.every(l => l.consistent) ? null : 'fillLift / growth.point / liftPoint disagree');
 for (const [i, c] of input.heights.entries()) {
   const label = `hubHeights ${i < 2 ? (c.reduced ? 'reduced motion' : '3 s rise, 10 s gap') : 'owner cap'}, ${c.steps} steps`;
   check(`${label}: factor, lift, clearance calls, walls rebuilds`, firstDiff(expected.heights[i], actual.heights[i], `heights[${i}]`));
 }
 for (const [i, c] of input.draw.entries()) check(`HubLights.draw ${i} (now ${c.now}, ${c.reduced ? 'reduced' : 'motion'}): ${expected.draw[i].events.length} painter calls, hub geometry`, firstDiff(expected.draw[i], actual.draw[i], `draw[${i}]`));
+
+// HubsModule on the fixture LiveState: the page's heights and growth, from the hub list the module itself reached (that list is
+// compared with live.js draw() by s4-state-parity.mjs, which s6-offscreen.sh runs against this port)
+{
+  const mod = actual.module, depth = l => .75 - 1.5 * l / S.maxLayer;
+  const run = runHeights({ reduced: false, plain: true, t0: input.module.t0, dtMs: input.module.dtMs, steps: input.module.steps, events: [[0, mod.heights]] });
+  const growth = lastGrowth, lights = createHubLights({ depth, buildings: S.buildings, point: (id, p) => growth.point(id, p) });
+  media.reduced = false;
+  lights.set(mod.set);
+  const anchors = mod.set.map(h => { const G = lights.geometry(h.building); return G ? [G.base[0], G.base[1], G.spire] : null; });
+  const factors = run.at(-1).s.map(([id, k]) => [id, k]).sort((a, b) => a[0] - b[0]);
+  check(`HubsModule: the lights hold the hub list the module listed (${mod.set.length} hubs)`, firstDiff(mod.set, mod.lights, 'lights'));
+  check('HubsModule: hub factors after 20 s equal main.js hubHeights on the same list', firstDiff(factors, mod.factors, 'factors'));
+  check('HubsModule: signAnchor follows growth (growth.point + hubs.js geometry), 1e-9', firstDiff(anchors, mod.anchors, 'anchors'));
+  const moved = mod.anchors.filter((a, i) => a && mod.sceneAnchors[i] && Math.hypot(a[0] - mod.sceneAnchors[i][0], a[1] - mod.sceneAnchors[i][1]) > 1).length;
+  for (const [name, ok] of [[`module: ${mod.set.length} hubs listed`, mod.set.length >= 2], [`module: ${factors.filter(f => f[1] > 1).length} hubs raised`, factors.some(f => f[1] > 1)],
+    [`module: ${moved} sign anchors differ from the scene.json anchor (the growth path is the one read)`, moved >= 1]]) { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'} coverage: ${name}`); }
+}
 
 // coverage: the scenario must exercise what the checks claim
 const cov = [];

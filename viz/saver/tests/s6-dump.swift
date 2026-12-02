@@ -136,18 +136,18 @@ struct S6Dump {
             for kv in c["hubScales"] as! [[Any]] { g.setHubScale(int(kv[0]), num(kv[1])) }
             var lift = [Float](repeating: 0, count: CityCounts.buildings)
             g.fillLift(&lift)
-            var floatOk = true
+            var consistent = true
             let points = buildings.map { b -> [[Double]] in
                 let coefficient = g.liftCoefficient(b.id)
-                if lift[b.id] != Float(coefficient) { floatOk = false }
+                if lift[b.id] != Float(coefficient) { consistent = false }
                 // the GPU's formula: p.y - base * lift; liftPoint(b, p, c) is that with the building's own base
                 return b.surfaces.map { f in flat(f.points.map { liftPoint(b, $0, coefficient) }) }
             }
             // growth.point itself must give the same points as the coefficient does
             for b in buildings where g.hasHubScale(b.id) || g.liftCoefficient(b.id) != 0 {
-                for f in b.surfaces { for p in f.points where g.point(b.id, p) != liftPoint(b, p, g.liftCoefficient(b.id)) { floatOk = false } }
+                for f in b.surfaces { for p in f.points where g.point(b.id, p) != liftPoint(b, p, g.liftCoefficient(b.id)) { consistent = false } }
             }
-            return ["points": points, "floatOk": floatOk]
+            return ["points": points, "consistent": consistent]
         }
 
         // ---- hubHeights --------------------------------------------------------------------------------------------------
@@ -189,6 +189,37 @@ struct S6Dump {
             let painter = RecordingPainter()
             lights.draw(painter: painter, now: num(c["now"]))
             return ["events": painter.events, "signs": hubs.map { geom(lights.geometry($0.building)) }]
+        }
+
+        // ---- HubsModule on the LiveState fixture --------------------------------------------------------------------------
+        // The module as S8 will run it: a LiveState from the S4 fixtures, `update` each step with the page's clock. What it hands to the
+        // lights and to hubHeights is compared with live.js (s4-state-parity.mjs does that for the list); here the heights it reaches
+        // and the sign anchors the HUD reads (`signAnchor`, the growth path) are compared with the page's growth and hubs.js.
+        if let m = input["module"] as? [String: Any] {
+            func decode<T: Decodable>(_ v: Any) throws -> T { try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: v)) }
+            let data = try LiveStatic.load(gl: URL(fileURLWithPath: m["gl"] as! String))
+            let live = LiveState(src: m["src"] as! String, data: data)
+            var perf = 0.0
+            live.wall = { 1_800_000_000_000 }
+            live.perf = { perf }
+            let vp = pair(m["viewport"])
+            try live.prepare(baseState: [Float](repeating: 0, count: 1 << 21), width: vp[0], height: vp[1])
+            live.applyCity(try decode(m["city"]!) as CityData)
+            live.applyState(try decode(m["state"]!) as State)
+            live.initialize(history: [])
+            let module = HubsModule(live: live, sim: sim)
+            let t0 = num(m["t0"]), dt = num(m["dtMs"])
+            for n in 0..<int(m["steps"]) { perf = t0 + Double(n) * dt; module.update(now: perf, dt: dt / 1000) }
+            let list = HubsModule.listing(live)
+            func anchor(_ a: SIMD3<Double>?) -> Any { a.map { [$0.x, $0.y, $0.z] } ?? NSNull() }
+            out["module"] = [
+                "set": list.lights.map { ["building": $0.building, "colour": $0.colour, "questions": $0.questions] as [String: Any] },
+                "heights": list.heights.map { ["building": $0.building, "ctx": $0.ctx, "open": $0.open] as [String: Any] },
+                "lights": module.lights.hubs.map { ["building": $0.building, "colour": $0.colour, "questions": $0.questions] as [String: Any] },
+                "factors": module.heights.factors.sorted { $0.key < $1.key }.map { [Double($0.key), $0.value] },
+                "anchors": list.lights.map { anchor(live.signAnchor(building: $0.building)) },
+                "sceneAnchors": list.lights.map { l in anchor(data.buildings.first { $0.id == l.building }?.sign) },
+            ] as [String: Any]
         }
 
         let data = try JSONSerialization.data(withJSONObject: out)

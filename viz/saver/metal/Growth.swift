@@ -14,7 +14,9 @@ struct GrowthSurface {
     var kind: String
     var points: [SIMD2<Double>]
     var layer: Double
-    var isWall: Bool { kind == "wall" }
+    /// A wall has its four corners. Hardening, not in the page: JS throws on a short wall, scene.json is baked so none exists, and the
+    /// saver must not trap at load if one ever does, so a wall with fewer than four points is not a wall here (it lifts as equipment).
+    var isWall: Bool { kind == "wall" && points.count >= 4 }
 }
 
 /// scene.json `buildings[i]` with SIMD points; `SimBuilding` is the decoded sim.json form.

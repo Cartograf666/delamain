@@ -51,7 +51,17 @@ enum S6Frame {
 
         for v in spec["views"] as! [[String: Any]] {
             let name = v["name"] as! String
-            let c = StaticScene.clampCamera(CameraView(z: num(v["z"]), x: num(v["x"]), y: num(v["y"])), width: width, height: height)
+            let wanted = CameraView(z: num(v["z"]), x: num(v["x"]), y: num(v["y"]))
+            let c = StaticScene.clampCamera(wanted, width: width, height: height)
+            // the view must survive the port's clamp, and the hub's raised box (spec.json, scene units) must lie inside it: a hub clamped out
+            // of the frame would pass every pixel check
+            guard abs(c.x - wanted.x) < 1e-6, abs(c.y - wanted.y) < 1e-6, abs(c.z - wanted.z) < 1e-9 else {
+                throw SceneError("\(name): clampCamera moved the view (\(wanted.x), \(wanted.y)) to (\(c.x), \(c.y))")
+            }
+            let box = v["box"] as! [String: Any], scale = max(width / 1800, height / 780) * c.z
+            guard num(box["x0"]) >= c.x, num(box["x1"]) <= c.x + width / scale, num(box["y0"]) >= c.y, num(box["y1"]) <= c.y + height / scale else {
+                throw SceneError("\(name): the hub's raised box is not inside the clamped view")
+            }
             let cam = StaticScene.cameraUniform(c, width: width, height: height)
             for t in times {
                 guard let cb = queue.makeCommandBuffer() else { continue }

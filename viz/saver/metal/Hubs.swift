@@ -98,7 +98,7 @@ struct HubGeometry {
 }
 
 func hubGeometry(_ b: GrowthBuilding) -> HubGeometry? {
-    let walls = b.surfaces.filter { $0.isWall }, roofs = b.surfaces.filter { $0.kind == "roof" }
+    let walls = b.surfaces.filter { $0.isWall }, roofs = b.surfaces.filter { $0.kind == "roof" && !$0.points.isEmpty }   // empty roof: hardening, see GrowthSurface.isWall
     if walls.isEmpty || roofs.isEmpty { return nil }
     let height = walls.map { $0.points[1].y - $0.points[2].y }.max()!
     func area(_ q: [SIMD2<Double>]) -> Double {
@@ -231,12 +231,18 @@ final class HubsModule: SimModule {
         lights.reset()
     }
 
-    func update(now: Double, dt: Double) {
+    /// live.js `draw`'s hub list: the placed, open hubs (`hubProject(t)`), as `gpu.hubs.set` and `gpu.hubHeights` get them.
+    /// A function of the state alone, so the S4 parity (s4-state-parity.mjs, against the page's own `live.draw()`) can compare it.
+    static func listing(_ live: LiveState) -> (lights: [Entry], heights: [HubHeightEntry]) {
         let open = live.towers.filter { live.hubProject($0) != nil && $0.lot?.building != nil }
-        lights.set(open.compactMap { t in
-            live.hubProject(t).map { Entry(building: t.lot!.building!, colour: $0.colour, questions: t.questions) }
-        })
-        heights.update(open.map { HubHeightEntry(building: $0.lot!.building!, ctx: Double($0.ctx)) }, now: now, reduceMotion: live.reduceMotion)
+        return (open.compactMap { t in live.hubProject(t).map { Entry(building: t.lot!.building!, colour: $0.colour, questions: t.questions) } },
+                open.map { HubHeightEntry(building: $0.lot!.building!, ctx: Double($0.ctx)) })
+    }
+
+    func update(now: Double, dt: Double) {
+        let list = HubsModule.listing(live)
+        lights.set(list.lights)
+        heights.update(list.heights, now: now, reduceMotion: live.reduceMotion)
     }
 
     func draw(now: Double, painter: PainterAPI) { lights.draw(painter: painter, now: now) }

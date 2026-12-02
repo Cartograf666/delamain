@@ -589,6 +589,8 @@ final class LiveState: LiveWorld {
 
     /// live.js `hubSign`'s `G.base` and `G.spire`: `gpu.hubs.geometry(building)`, the hub as it stands now with its growth;
     /// the building of scene.json while no `HubsModule` is attached.
+    /// MARKER (S6 review round 1): in the S6 build nothing attaches a `HubsModule`, so every HUD sign still uses the scene.json anchor
+    /// and floats below a raised hub. The sign follows growth only once S8 registers `HubsModule` in the Runtime (S8 handoff).
     func signAnchor(building: Int) -> SIMD3<Double>? {
         if let lights = hubLights { return lights.signAnchor(building) }
         return data.buildings.first { $0.id == building }?.sign
