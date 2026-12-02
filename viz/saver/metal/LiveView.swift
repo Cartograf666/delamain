@@ -224,7 +224,11 @@ final class DelamainLiveView: ScreenSaverView {
     override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); relayout() }
 
     private var backing: CGFloat { window?.backingScaleFactor ?? 2 }
-    private func relayout() { renderer?.resize(bounds.size, scale: backing) }
+    private func relayout() {
+        renderer?.resize(bounds.size, scale: backing)
+        // the page refits its camera on a window resize (`fit`); the view that started the show sets the live city's camera
+        if let r = renderer, runtime.active.first === r, bounds.width > 0 { runtime.resizeLive(width: Double(bounds.width), height: Double(bounds.height)) }
+    }
 
     // ---- the frame ---------------------------------------------------------------------------------------------------------
     @available(macOS 14.0, *)
@@ -257,18 +261,13 @@ final class DelamainLiveView: ScreenSaverView {
     }
 
     // ---- the live city's fallback (section 3.9, Q-METAL-007 default A) ------------------------------------------------------
-    // No /state within 15 s of the feed's start, or none for 60 s while running: the old saver takes over (it shows the server
-    // is gone in its own way); a probe asks /state every 5 s and the Metal city comes back when the server answers.
-    static let firstStateMs = 15_000.0, lostStateMs = 60_000.0, probeSeconds = 5.0
+    // CityRuntime.liveFallbackReason decides (15 s / 60 s); the old saver takes over (it shows the server is gone in its own
+    // way); a probe asks /state every 5 s and the Metal city comes back when the server answers.
+    static let probeSeconds = 5.0
     private var probeTimer: Timer?
 
     private func checkServer() {
-        guard runtime.liveCity != nil, renderer != nil else { return }
-        let now = runtime.nowMs()
-        let reason: String?
-        if let last = runtime.lastStateMs { reason = now - last > Self.lostStateMs ? "no /state for 60 s" : nil }
-        else { reason = now - runtime.feedStartedMs > Self.firstStateMs ? "no /state in the first 15 s" : nil }
-        guard let reason else { return }
+        guard renderer != nil, let reason = runtime.liveFallbackReason() else { return }
         useLegacy(because: reason)
         let t = Timer(timeInterval: Self.probeSeconds, repeats: true) { [weak self] _ in self?.probeServer() }
         RunLoop.main.add(t, forMode: .common)

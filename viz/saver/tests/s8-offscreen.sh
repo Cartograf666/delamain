@@ -48,6 +48,12 @@ swiftc -O -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos13"
   saver/*.swift saver/metal/*.swift saver/tests/s8-live.swift -o "$tmp/s8-live" > "$tmp/s8-live-build.log" 2>&1 \
   || { fail "compile s8-live"; tail -20 "$tmp/s8-live-build.log"; echo "S8 OFFSCREEN: $fails FAILED"; exit 1; }
 grep -q "warning: " "$tmp/s8-live-build.log" && { fail "no compiler warnings in s8-live"; grep "warning: " "$tmp/s8-live-build.log" | head; }
+# CityRuntime's wiring with a stand-in feed and clock (review-metal-s8 F2/F3): fallback at 15 s / 60 s, the camera fits the view
+swiftc -O -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos13" -module-name DelamainLive \
+  -framework ScreenSaver -framework QuartzCore -framework AppKit -framework CoreImage -framework IOKit -framework Metal \
+  saver/*.swift saver/metal/*.swift saver/tests/s8-runtime.swift -o "$tmp/s8-runtime" > "$tmp/s8-runtime-build.log" 2>&1 \
+  && "$tmp/s8-runtime" "$res" saver/tests/fixtures > "$tmp/s8-runtime.log" 2>&1 && pass "s8-runtime: $(tail -1 "$tmp/s8-runtime.log")" \
+  || { fail "s8-runtime: see $tmp/s8-runtime.log"; grep "^FAIL" "$tmp/s8-runtime.log"; tail -5 "$tmp/s8-runtime-build.log"; }
 frames=1270   # live-ref.cjs: the last capture
 if S8_TRACE=1-$frames node saver/tests/live-ref.cjs "$tmp/ref" > "$tmp/live-ref.log" 2>&1; then pass "live-ref.cjs (the live page in Chrome)"
 else fail "live-ref.cjs: see $tmp/live-ref.log"; tail -5 "$tmp/live-ref.log"; fi

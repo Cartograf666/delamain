@@ -120,6 +120,20 @@ final class ShaderCompiler: ShaderLibraries {
     }
 }
 
+/// What the live city reads from the hub: `Feed`, or a test's stand-in without network (s8-runtime.swift).
+protocol HubFeed: AnyObject {
+    var onState: ((State) -> Void)? { get set }
+    var onLine: ((Event, Bool) -> Void)? { get set }
+    var diagnostics: (() -> String)? { get set }
+    func start()
+    func stop()
+    func tick(_ now: Double)
+    func city(_ done: @escaping (CityData?) -> Void)
+    func history(hours: Int, _ done: @escaping ([Event]?) -> Void)
+}
+extension HubFeed { func history(_ done: @escaping ([Event]?) -> Void) { history(hours: 168, done) } }
+extension Feed: HubFeed {}
+
 final class CityRuntime {
     static let shared = CityRuntime()
 
@@ -135,6 +149,11 @@ final class CityRuntime {
     var wantsLiveCity = false
     var serverURL = URL(string: "http://127.0.0.1:8765")!
     private(set) var liveCity: LiveCity?
+    /// The size of the view that started the show (points): the page's camera fits its window (`live.fit`), so the city does.
+    private var liveSize: CGSize?
+    /// The feed the live city starts (tests pass one without network) and the clock in seconds (tests drive their own).
+    var makeFeed: (URL) -> HubFeed = { Feed(base: $0, quietSeconds: nil) }
+    var clock: () -> Double = CACurrentMediaTime
     private var liveInputs: (data: LiveStatic, sim: SimData, base: [Float])?
     /// Bumped when the live city is rebuilt (a new show restarts the clock): renderers rebuild their HUD on it.
     private(set) var liveGeneration = 0
@@ -190,7 +209,7 @@ final class CityRuntime {
                 if let assets {
                     device = assets.0; queue = assets.1; probe = assets.2; load = .ready
                     if let city { useStaticCity(city) }
-                    if let inputs { liveInputs = inputs; buildLiveCity() }
+                    if let inputs { liveInputs = inputs }   // the city is built on attach, with the view's size (review-metal-s8 F2)
                 }
                 else { load = .failed(why ?? "unknown") }
                 let pending = waiters
@@ -210,14 +229,14 @@ final class CityRuntime {
 
     // ---- the clock: section 3.1. It restarts when a show starts, so the shader's float `time` stays small ------------------
     private var origin = CACurrentMediaTime()
-    func nowMs() -> Double { (CACurrentMediaTime() - origin) * 1000 }
+    func nowMs() -> Double { (clock() - origin) * 1000 }
 
     private(set) var active: [CityRenderer] = []
 
     func attach(_ r: CityRenderer) {
         if active.isEmpty {
             restartClock()
-            if liveCity != nil { buildLiveCity() }   // the clock restarted: a fresh city, as a reloaded page
+            if liveInputs != nil { buildLiveCity() }   // the clock restarted: a fresh city, as a reloaded page
         }
         active.append(r)
         if liveCity != nil { startLiveFeed() } else if let f = feed { f.start() }
@@ -231,7 +250,7 @@ final class CityRuntime {
     // ---- S8: the live city and its feed ----------------------------------------------------------------------------------
     private func buildLiveCity() {
         guard let inputs = liveInputs else { return }
-        let size = NSScreen.main?.frame.size ?? CGSize(width: 1728, height: 1117)   // the page's window; LiveView resizes it
+        let size = liveSize ?? NSScreen.main?.frame.size ?? CGSize(width: 1728, height: 1117)   // the view's size: LiveView sets it before attach
         do {
             let city = try LiveCity(data: inputs.data, sim: inputs.sim, baseState: inputs.base, src: serverURL.absoluteString.trimmingCharacters(in: ["/"]),
                                     width: Double(size.width), height: Double(size.height),
@@ -249,15 +268,30 @@ final class CityRuntime {
         }
     }
 
-    /// The view's size in points: the page's camera fits the window (`live.fit`).
-    func resizeLive(width: Double, height: Double) { liveCity?.live.resize(width: width, height: height) }
+    /// The view's size in points: the page's camera fits the window (`live.fit`), on start and on every resize.
+    func resizeLive(width: Double, height: Double) {
+        liveSize = CGSize(width: width, height: height)
+        liveCity?.live.resize(width: width, height: height)
+    }
+
+    // ---- the live city's fallback (section 3.9, Q-METAL-007 default A) ------------------------------------------------------
+    // No /state within 15 s of the feed's start, or none for 60 s while running: the old saver takes over.
+    static let firstStateMs = 15_000.0, lostStateMs = 60_000.0
+
+    /// Why the live city gives way to the legacy saver now, or nil (LiveView asks on every frame).
+    func liveFallbackReason() -> String? {
+        guard liveCity != nil else { return nil }
+        let now = nowMs()
+        if let last = lastStateMs { return now - last > Self.lostStateMs ? "no /state for 60 s" : nil }
+        return now - feedStartedMs > Self.firstStateMs ? "no /state in the first 15 s" : nil
+    }
 
     private var feedRunning = false
     /// viz.html `connect`: /city, then /state and the event stream; /history warms the heat and restores the alerts.
     private func startLiveFeed() {
         guard let city = liveCity, !feedRunning else { return }
         feedRunning = true
-        if feed == nil { feed = Feed(base: serverURL, quietSeconds: nil) }
+        if feed == nil { feed = makeFeed(serverURL) }
         guard let f = feed else { return }
         feedStartedMs = nowMs()
         let generation = liveGeneration
@@ -283,7 +317,7 @@ final class CityRuntime {
         }
     }
 
-    private func loadCity(_ f: Feed, _ city: LiveCity) {
+    private func loadCity(_ f: HubFeed, _ city: LiveCity) {
         guard !cityLoading else { return }
         cityLoading = true
         f.city { [weak self] data in
@@ -293,7 +327,7 @@ final class CityRuntime {
     }
 
     func restartClock() {
-        origin = CACurrentMediaTime()
+        origin = clock()
         simulated = 0
         frame.serial = 0; frame.now = 0; frame.time = 0
     }
@@ -341,9 +375,9 @@ final class CityRuntime {
     }
 
     // ---- diagnostics: the query of the /state poll (section 3.9) -----------------------------------------------------------
-    private(set) var feed: Feed?
+    private(set) var feed: HubFeed?
 
-    func useFeed(_ f: Feed) {
+    func useFeed(_ f: HubFeed) {
         guard feed == nil else { return }
         feed = f
         f.diagnostics = { [weak self] in self?.diagnosticsQuery() ?? "saver=metal" }
