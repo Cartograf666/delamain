@@ -293,6 +293,8 @@ HUD, ростер, тикер). Всё это — must, кроме интера�
   даёт глубину площадок, змеек, посадок и колец); `commands`, `trees`, `equipment`, `landingPads` не входят.
   Ожидаемо ~3,5 МБ, `JSONDecoder` вне главного потока. *ponytail: если декодирование дольше 300 мс на M5 Pro —
   перевести эти таблицы тоже в бинарные секции `city.bin`.*
+  Версии `sim.json` (`bake.mjs VERSION`, `SimData.version`; другая версия не загружается): 1 — S2; 2 — ключ `ads`
+  (11 рекламных квадратов `scene.json`, по ним `district-work.js` исключает окна фасадов; S7). `city.bin` в S7 не менялся.
 
 Почему так, а не иначе:
 
@@ -796,6 +798,9 @@ DoD: `schedule, particles, passGain, centralPlots, durationOf, levelOf, at, pick
 окна района и `workHalo` на уровнях 0–3 проходят пороги живых сцен;
 PR, merge, release в замороженные моменты (приём `window.__t` из `celebrations-headless.cjs`) и уровни 0–3
 `district-work` проходят пороги живых сцен; бюджет 1500 частиц соблюдается; вспышка окон при релизе — по решению §6.
+Решение хаба по ревью S7 (2026-12-02): бюджет 1500 следует странице. `celebrations.js` при урезании оставляет не меньше
+20 % и не меньше 4 звёзд на залп, поэтому счёт живых частиц в сценарии `s7-parity` доходит до ~1545 на обеих сторонах,
+рисуется ≤ 320 за кадр; порт повторяет страницу, это не DEVIATION.
 
 **S8. Сборка целого и приёмка.** Файлы: `metal/Runtime.swift` (шаг симуляции, общий кадр), `metal/LiveView.swift`
 (финальное переключение), `tests/live-ref.cjs`, `viz/README.md` (раздел saver), `CHANGELOG.md` по правилам репозитория.
@@ -844,8 +849,8 @@ DoD: в хосте 10 мин живого журнала на фикстурно
 | `52b1022` | `runtime.js drawAlerts`: значок тревоги стоит на вывеске хаба, цвет проекта, крупнее | **S5** (читает `LiveTower.sign`) |
 | `52b1022` | `flight.js`: подъём и заход — дуги (`climb`, `approach`, `z` в `sample`); `runtime.js stepFlyers`: крен, разворот | **S5** |
 | `7c518d0`, `52b1022` | `runtime.js`: такси заметнее (`DRONE`, ореол, контур, `CARGO_PX`), груз в трансформе такси, посадки слабее (`LANDING_GAIN`, меньше кольца/столб), `arrive` — beam слабее | **S5** |
-| `e08262a` | `runtime.js glideTo/stepGlide`: демо-кадрирование пожара и фейерверка — плавный перелёт камеры вместо скачка | **S7** (только демо/реакция на захват) |
-| `e08262a` | `capture-response.js extinguishDemo` (`OUT`), `painter.js stroke(mode)` | **S7**; painter — **S3** (параметр режима ленты) |
+| `e08262a` | `runtime.js glideTo/stepGlide`: демо-кадрирование пожара и фейерверка — плавный перелёт камеры вместо скачка | N/A для saver (было S7): вызывают только `capture-response.js` и `tour.js`, оба вне saver; `celebrations.js` не вызывает (ревью S7, F6) |
+| `e08262a` | `capture-response.js extinguishDemo` (`OUT`), `painter.js stroke(mode)` | `extinguishDemo` — N/A для saver (было S7; `capture-response.js` вне saver, §1.1, §1.6); painter — **S3** (параметр режима ленты) |
 | `e08262a`, `52b1022`, `7c518d0` | `tour.js`, `viz.html` загрузка `?tour=1`, демо-такси в ростере/счётчиках/`onMap` (`demoCabs`) | нет (тестовый стенд `panel=1, demo=…`; в saver его нет, `demoCabs()` всегда пуст). `s4-state-parity.mjs` выносит `demoCabs` из страницы, чтобы `counts()` работал как на странице |
 | `46eb81c` | `viz/README.md` | — |
 

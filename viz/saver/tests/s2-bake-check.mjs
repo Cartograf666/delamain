@@ -107,7 +107,8 @@ check('winLift: the three corners follow growth.liftPoint', () => {
 const sim = JSON.parse(simText);
 const KEYS = ['version', 'sources', 'w', 'h', 'maxLayer', 'projection', 'sq', 'hero', 'owner', 'owners', 'signLayers', 'buildings',
   'fixedBuildings', 'pads', 'prototypeRoofs', 'prototypePads', 'roofFaces', 'landingPads', 'roadPaths', 'streetPaths', 'roadLengths',
-  'shore', 'windows', 'districtNames', 'districtTints', 'liveWins', 'liveKwins', 'plots'];
+  'shore', 'windows', 'districtNames', 'districtTints', 'liveWins', 'liveKwins', 'plots',
+  'ads'];   // sim.json version 2 (S7): the ad quads district-work.js keeps facade windows out of
 check('sim.json has the frozen keys', () => assert.deepEqual(Object.keys(sim), KEYS));
 check('sim.json counts', () => {
   assert.equal(sim.buildings.length, 3937); assert.equal(sim.windows.length, 6333); assert.equal(sim.streetPaths.length, 308);

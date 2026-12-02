@@ -1,8 +1,8 @@
 // The static city (S2): main.js programs 1-8, 10-12 line for line (METAL-PORT.md, sections 1.3, 1.4, 3.4).
 // PORTED_FROM viz/assets/gl/main.js viz/assets/gl/hologram.js GLSL sha256:f7094d245c2212da68e0c8688e1dcedac43a8a0e7c7852bce89ed4bc12a1b7f8
 //   (tests/s2-bake-check.mjs hashes the GLSL template literals of both files and warns when they move past this line)
-//   The hash covers main.js `workHalo` (the halo of working-district windows, drawn only while a district works); it is
-//   slice S7's and not ported here. Every program the static city draws is unchanged since 4aa6d64.
+//   The hash covers main.js `workHalo` (the halo of working-district windows, drawn only while a district works), ported
+//   by slice S7 below as work_halo_vs/fs. Every program the static city draws is unchanged since 4aa6d64.
 // Compiled as its own library with Common.metal in front. Buffer 1 of every vertex function and buffer 0 of every
 // fragment function is ViewU.
 
@@ -101,6 +101,31 @@ vertex StaticOut win_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const 
 
 fragment float4 win_fs(StaticOut in [[stage_in]], constant ViewU& v [[buffer(0)]]) {
   return float4(solid_colour(in.col, in.world, v) * (v.emission > 0.0 ? 0.06 : 1.0), 1.0);
+}
+
+// ---- workHalo (main.js, slice S7): each lit window of a working district carries its own soft halo, at its wall's depth --
+struct HaloOut { float4 position [[position]]; float3 col; float2 q; };
+
+vertex HaloOut work_halo_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device float2* quad [[buffer(0)]],
+                            constant ViewU& v [[buffer(1)]], const device WinInst* inst [[buffer(2)]], const device float4* state [[buffer(3)]]) {
+  const float size = 5.0;
+  float2 uv = quad[vid];
+  WinInst w = inst[iid];
+  float3 origin = float3(w.origin);
+  float4 axes = float4(w.axes);
+  float4 s = state[iid];
+  float2 p = origin.xy + 0.5 * (axes.xy + axes.zw) + (uv.x - 0.5) * size * axes.xy + (uv.y - 0.5) * size * axes.zw;
+  HaloOut o;
+  o.q = uv - 0.5;
+  o.col = s.rgb * max(0.0, s.a);
+  o.position = project(float3(p, origin.z), v.camera);
+  if (s.a <= 0.0) o.position = float4(3.0, 3.0, 3.0, 1.0);
+  return o;
+}
+
+fragment float4 work_halo_fs(HaloOut in [[stage_in]]) {
+  float r = dot(in.q, in.q) * 4.0;
+  return float4(in.col * 0.2 * exp(-r * 5.0) * gl_smoothstep(1.0, 0.5, r), 1.0);
 }
 
 // ---- ads: textured quads; the frame clock picks the texture ------------------------------------------------------------
