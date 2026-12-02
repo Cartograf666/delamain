@@ -97,13 +97,21 @@ fs.writeFileSync(path.join(out, 'scene.json'), JSON.stringify(scene));
           flyers: aq.fl.map(q => q.state), fl: aq.fl.map(q => [q.state, +q.x.toFixed(2), +q.y.toFixed(2), +q.z.toFixed(2)]),
           celebrations: aq.celebrations?.stats ? {...aq.celebrations.stats} : null, painter: live.gpu.painter.vertices ?? null,
           signs: [...towers.values()].filter(t => t.sign).map(t => [t.stage, t.sign.x, t.sign.top, t.sign.icon]),
-          alerts: [...live.alerts.entries.values()].map(E => [E.stage, E.t0])};
+          alerts: [...live.alerts.entries.values()].map(E => [E.stage, E.t0]),
+          // each open hub's raised box (roof, spire tip, sign base, the facade down to the ground) plus 12 units, in device px
+          hubBoxes: [...towers.values()].filter(t => t.lot?.hubBuilding != null).map(t => {
+            const G = live.gpu.hubs.geometry(t.lot.hubBuilding); if (!G) return null;
+            const P = [...(G.roof || []), G.tip, G.base].filter(Boolean).map(p => Array.isArray(p) ? p : [p.x, p.y]);
+            const v = live.cameraView(), cv = document.getElementById('gpu-city'), k = Math.max(cv.clientWidth / live.gpu.scene.w, cv.clientHeight / live.gpu.scene.h) * v.z * devicePixelRatio;
+            const xs = P.map(p => p[0]), ys = P.map(p => p[1]), m = 12;
+            return [t.lot.hubBuilding, (Math.min(...xs) - m - v.x) * k, (Math.min(...ys) - m - v.y) * k, (Math.max(...xs) + m - v.x) * k, (Math.max(...ys) + G.height + m - v.y) * k];
+          }).filter(Boolean)};
       }, {f, list: byFrame.get(f) || [], shot: shots.has(f), tr: f >= ta && f <= tb, src: ORIGIN});
       if (f >= ta && f <= tb && r) trace.push({frame: f, rand: r.rand, fl: r.fl, celebrations: r.celebrations});
       if (r && r.png) {
         const name = shots.get(f);
         fs.writeFileSync(path.join(out, `${name}.png`), Buffer.from(r.png.split(',')[1], 'base64'));
-        facts.push({name, frame: f, camera: r.camera, flyers: r.flyers, fl: r.fl, celebrations: r.celebrations, painter: r.painter, signs: r.signs, alerts: r.alerts});
+        facts.push({name, frame: f, camera: r.camera, flyers: r.flyers, fl: r.fl, celebrations: r.celebrations, painter: r.painter, signs: r.signs, alerts: r.alerts, hubBoxes: r.hubBoxes});
         console.log(`wrote ${name}.png frame ${f} camera ${JSON.stringify(r.camera)} flyers ${r.flyers.length}`);
       }
     }
