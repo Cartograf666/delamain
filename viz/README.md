@@ -310,6 +310,8 @@ Settings, all in the `dev.delamain.saver` defaults suite (`defaults write dev.de
 | `replayAfter` | int seconds, unset | replay the last 24 h after this much silence; unset: live only |
 | `lang` | `en` or `ru`, unset | interface language; unset: the system's preferred languages, English fallback |
 | `diagnostics` | bool, `false` | report fps and layout with each `/state` poll, and write one frame to `$TMPDIR/delamain-frame.png` 20 s after start |
+| `renderer` | `legacy` or `metal`, `legacy` | `metal`: the Metal port of the WebGL city (below); `legacy`: the Core Animation saver |
+| `scene` | `card`, `static` or `live`, `card` | with `renderer=metal`: the S1 test card, the baked static city, or the whole live city |
 
 `legacyScreenSaver` is sandboxed, so the saver reads the suite and, failing that, `~/Library/Preferences/dev.delamain.saver.plist`
 directly. If a setting still does not arrive, write it into the host's container instead:
@@ -325,6 +327,17 @@ Install:
    `HUB_VIZ_BIN` with the absolute path of `build/hub-viz`, then
    `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.delamain.hub-viz.plist`.
    Its log is `/tmp/hub-viz.log`; to see the saver's diagnostics there, add `-v` to `ProgramArguments`.
+
+With `renderer=metal` and `scene=live` the saver runs the page's live city natively: the static city, taxis and their
+landings, hubs that grow with context, alerts on the hub signs, fireworks, work in a district and the HUD, one simulation
+step per 1/60 s shared by both views. It reads `/city`, `/state`, `/events` and `/history` from `server`. When no `/state`
+arrives within 15 s of the start, or the server is silent for 60 s while it runs, the view falls back to the legacy saver
+(`NSLog` "Metal fallback to legacy") and returns to Metal once the server answers again. Offscreen proof against the page:
+`saver/tests/s8-offscreen.sh` (`live-ref.cjs` in Chrome and `s8-live.swift` on the same scripted scenes). On the owner's
+screen: `saver/tests/s8-verify.sh` installs the build for about 16 minutes (10 min live on a private `hub-viz` over the
+pilot fixture, three restarts, 75 s without the server and its return), writes its evidence and report under
+`~/agent-hub/city-saver-metal/coordinator/work/runs/` (else `build/runs/`), and puts the previous saver and settings back
+(`s8-verify.sh --restore <run>` repeats that by hand). `renderer` and `scene` keep their defaults until that check is accepted.
 
 The saver must be built as a loadable bundle (`MH_BUNDLE`, as `build.sh` does): System Settings silently skips a dylib.
 The lock screen itself shows the wallpaper; the saver appears over it only after the idle time set in System Settings.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The Metal screen saver shows the live city (opt-in).** With `renderer=metal` and `scene=live` in `dev.delamain.saver`, `DelamainLive.saver` draws the page's whole live city natively: taxis, growing hubs with their alerts, fireworks, work in a district and the HUD, from the hub-viz feed. Without the server it falls back to the classic saver (15 s at start, 60 s while running) and comes back when the server answers. The defaults stay on the classic saver until the screen check (`viz/saver/tests/s8-verify.sh`) is accepted.
+
 - **Work in a district lights it from the main tower outwards.** A project with working agents gets more light with each level (1, 2, 3 and more agents), nearest the tower first: the scene's windows give way to a full grid over its facades, 14/32/58 % lit, warm and neon, each with its own soft halo; scattered lights of their own colours along its roads; both trade places now and then; a soft pool of light around the tower grows with the level; roof twinkles, rising light motes and short streaks along its own streets; the glow breathes slowly. The ground ring is gone. Reduced motion shows the same strength, steady. Empty, unseated or closed projects show nothing.
 
 - **Territory growth as a gradual recolouring.** Plots that changed owner since the previous day cross-fade from the old owner's tint to the new one over about 25 s, plot by plot from the border inward, instead of a wave; reduced motion switches at once. The test panel's «Район растёт» replays it on built border plots and «Сброс всего» undoes it.
