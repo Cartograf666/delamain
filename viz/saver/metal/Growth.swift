@@ -44,6 +44,14 @@ struct GrowthBuilding {
     }
 }
 
+extension SimBuilding {
+    /// The sim.json form of a building S6 has scaled (`hubShape`), for S5's arrival walls (S8 merge).
+    init(_ g: GrowthBuilding) {
+        self.init(id: g.id, kind: g.kind, ground: [g.ground.x, g.ground.y],
+                  surfaces: g.surfaces.map { SimSurface(kind: $0.kind, points: $0.points.map { [$0.x, $0.y] }, layer: $0.layer) })
+    }
+}
+
 // ---- colour -------------------------------------------------------------------------------------------------------------
 /// growth.js `rgb`: `#rrggbb` (any case), else the page's fallback blue-grey.
 private func growthRGB(_ hex: String) -> [Double] {

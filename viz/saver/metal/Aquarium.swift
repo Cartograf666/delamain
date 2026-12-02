@@ -10,30 +10,11 @@
 import Foundation
 
 /// painter.js members the page started to use after PainterAPI froze (section 4.4): `stroke(mode)` (e08262a) and the
-/// flying taxi's outline `drawImageOutline` (mode 6, 7c518d0). Both are S3's painter.js; S3 merge: its Painter adopts this
-/// protocol (or Contracts gains the two members). A painter without them strokes in its default mode and draws no outline.
+/// flying taxi's outline `drawImageOutline` (mode 6, 7c518d0). S3's `Painter` adopts this protocol (S8 merge); a painter
+/// without them strokes in its default mode and draws no outline.
 protocol PainterExtras: PainterAPI {
     func stroke(mode: Int)
     func drawImageOutline(_ image: PaintImage, _ x: Double, _ y: Double, _ w: Double, _ h: Double, _ colour: PaintStyle)
-}
-
-/// main.js `hubShape(b)`: a raised hub's building, scaled, for its arrival walls. S6 merge: replace the body with S6's
-/// hubShape. Until then the identity, which is what the page gives while no hub is raised.
-func aquariumHubShape(_ b: SimBuilding) -> SimBuilding { b }
-
-/// growth.js `displayColour` (`live.gpu.hubs.colour`). S6 merge: use S6's Growth port instead of this copy.
-func aquariumDisplayColour(_ hex: String?) -> String {
-    let c = Aquarium.hexRgb(hex) ?? SIMD3(150, 180, 210)
-    func linear(_ v: Double) -> Double { let v = v / 255; return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-    var t = 0.0
-    while t <= 1 {
-        let out = [c.x, c.y, c.z].map { jsRound($0 + (255 - $0) * t) }
-        if linear(out[0]) * 0.2126 + linear(out[1]) * 0.7152 + linear(out[2]) * 0.0722 >= 0.26 {
-            return "#" + out.map { String(format: "%02x", Int($0)) }.joined()
-        }
-        t += 0.025
-    }
-    return "#ffffff"
 }
 
 /// `Math.round`: halves go up.
@@ -143,9 +124,13 @@ final class Aquarium: SimModule, LineDispatcher {
     let live: LiveState
     let sim: SimData
     let planner: FlightPlanner
-    let arrivalWalls: ArrivalWalls
+    /// main.js `wallsFn`: rebuilt from every building's `hubShape` when a hub's clearance changes (`rebuildArrivalWalls`).
+    private(set) var arrivalWalls: ArrivalWalls
+    /// main.js `hubShape(b)` (S6 `HubHeights.hubShape`): a raised hub's building at the height flights and walls were last
+    /// told about. The identity until the runtime wires S6's hub heights, which is what the page gives while no hub is raised.
+    var hubShape: (SimBuilding) -> SimBuilding = { $0 }
     let names: [String], tint: [SIMD3<Double>], N: Int, W: Double, H: Double
-    /// main.js `hubLifts` (S6): building id -> roof rise in scene units. S6 merge: S6's hub heights feed this.
+    /// main.js `hubLifts` (S6 `HubHeights.lifts`): building id -> roof rise in scene units; the runtime wires it.
     var hubLifts: () -> [(id: Int, dz: Double)] = { [] }
     /// Landing calls in order (kind, time, pad roof): the parity's landing moments, recorded only when a test sets `recordLandings`.
     var recordLandings = false
@@ -744,7 +729,7 @@ final class Aquarium: SimModule, LineDispatcher {
         if let last = beamAt[ObjectIdentifier(p)], now - last.t < 1800 && strength <= last.s { return }
         beamAt[ObjectIdentifier(p)] = (p, now, strength)
         let building = buildingAt(p.g)
-        beams.append(ArrivalBeam(walls: building.map { arrivalWalls(aquariumHubShape($0)) } ?? [], x: p.g.x, top: p.p.y, bot: p.g.y, building: building,
+        beams.append(ArrivalBeam(walls: building.map { arrivalWalls(hubShape($0)) } ?? [], x: p.g.x, top: p.p.y, bot: p.g.y, building: building,
                                  col: col, t: now, strength: strength, rise: still ? 650 : 170, pulse: !still))
     }
     private func drawBeams(_ now: Double) {
@@ -908,7 +893,7 @@ final class Aquarium: SimModule, LineDispatcher {
             // The tower's own colour; the glyph tells a question from a blocker. It stands on the hub's sign at its world
             // size, which stops shrinking where it would turn unreadable from afar; without a sign, over the pad.
             let ask = E.items.contains { $0.kind == "QUESTION" }
-            let col = Self.hexRgb(aquariumDisplayColour(live.project(machine: hub.machine, stage: hub.stage, tag: "")?.colour)) ?? SIMD3(70, 235, 255)
+            let col = Self.hexRgb(displayColourHex(live.project(machine: hub.machine, stage: hub.stage, tag: "")?.colour ?? "")) ?? SIMD3(70, 235, 255)
             let up = jsMin(1, (now - E.t0) / 520), v = live.cameraView()
             let px = jsMax(live.camera.W / W, live.camera.H / H) * v.z, sign = hub.sign, y = kp.p.y
             let x = (sign.map { $0.x / px + v.x } ?? kp.p.x) + sin(now / 4300 + n) * 0.6 / jsMax(1, v.z)
@@ -1035,6 +1020,9 @@ final class Aquarium: SimModule, LineDispatcher {
         flare *= pow(0.5, dt / 1.3)
         for f in fl { if let key = f.worker { let p = live.world(f.x, f.y, f.z); live.moveCab(key, x: p.x, y: p.y, z: p.z); cabFlyer[key] = f } }
     }
+
+    /// main.js `hubHeights`: `wallsFn = createArrivalWalls(S.buildings.map(hubShape))` after a hub's clearance changed.
+    func rebuildArrivalWalls() { arrivalWalls = ArrivalWalls(buildings: sim.buildings.map(hubShape)) }
 
     func draw(now: Double, painter: PainterAPI) {
         g = painter

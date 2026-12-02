@@ -131,7 +131,13 @@ enum Flight {
 
 /// flight.js `createFlightPlanner(buildings)`: obstacles from roofs and their walls, bucketed on a 64-unit grid.
 final class FlightPlanner {
-    struct Obstacle { let id: Int, height: Double, polygon: [SIMD2<Double>], bounds: [Double] }
+    /// A class, as flight.js keeps the objects in its buckets: S6's `raiseClearance` patches `height` and `polygon` in place
+    /// (`ClearanceObstacle`) and the planner sees a raised hub without a rebuild, as the page does. `bounds` stay.
+    final class Obstacle: ClearanceObstacle {
+        let id: Int, bounds: [Double]
+        var height: Double, polygon: [SIMD2<Double>]
+        init(id: Int, height: Double, polygon: [SIMD2<Double>], bounds: [Double]) { self.id = id; self.height = height; self.polygon = polygon; self.bounds = bounds }
+    }
     let cell = 64.0, margin = 12.0
     private(set) var obstacles: [Obstacle] = []
     private var buckets: [SIMD2<Int>: [Int]] = [:]

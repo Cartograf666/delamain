@@ -10,13 +10,14 @@
 //   - past the 209 715-vertex budget painter.js throws out of the caller's frame; here the vertex is dropped and
 //     counted in `overflow` (a throw would end the saver's frame the same way, but the host must not crash).
 //   - `restore` with an empty stack throws in painter.js; here it is ignored and counted in `unbalanced`.
-//   - modes 3, 6, 12 (`gpuBeam`, `drawImageOutline`, `smoke`) are out of the port (Contracts.swift).
+//   - modes 3 and 12 (`gpuBeam`, `smoke`) are out of the port (Contracts.swift); mode 6 (`drawImageOutline`, the flying
+//     taxi's outline since 7c518d0) is in since the S8 merge, through Aquarium.swift's `PainterExtras`.
 import Foundation
 import ImageIO
 import Metal
 
 /// painter.js `createPainter`'s CPU half. Not thread-safe: the simulation fills it once per frame (section 3.1).
-final class Painter: PainterAPI {
+final class Painter: PainterExtras {
     // ---- state painter.js keeps on `g` ---------------------------------------------------------------------------------
     var depth = -0.97
     var fillStyle: PaintStyle = .css("#fff")
@@ -186,7 +187,7 @@ final class Painter: PainterAPI {
     func reset() {
         softStore.used = 0; sharpStore.used = 0
         softStore.batches.removeAll(keepingCapacity: true); sharpStore.batches.removeAll(keepingCapacity: true)
-        path = []; stack = []; m = Matrix()
+        path = []; hasSub = false; stack = []; m = Matrix()   // hasSub: S3 review nit 4 (lineTo after reset without beginPath)
         globalAlpha = 1; depth = -0.97; globalCompositeOperation = .sourceOver
         overflow = 0; unbalanced = 0
     }
@@ -350,6 +351,12 @@ final class Painter: PainterAPI {
     func drawImage(_ image: PaintImage, _ x: Double, _ y: Double, _ w: Double, _ h: Double) {
         emit([point(x, y), point(x + w, y), point(x + w, y + h), point(x, y + h)], .rgba(PaintColor(1, 1, 1, 1)),
              uvs: [SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)], image: image, mode: 4)
+    }
+
+    /// painter.js `drawImageOutline` (7c518d0): the image's quad in mode 6, the outline its alpha makes (the flying taxi's).
+    func drawImageOutline(_ image: PaintImage, _ x: Double, _ y: Double, _ w: Double, _ h: Double, _ colour: PaintStyle) {
+        emit([point(x, y), point(x + w, y), point(x + w, y + h), point(x, y + h)], colour,
+             uvs: [SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)], image: image, mode: 6)
     }
 
     /// painter.js uploads the texture here; the renderer loads it on first use, so this only records the name.
