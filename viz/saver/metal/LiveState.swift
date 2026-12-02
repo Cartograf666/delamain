@@ -86,7 +86,37 @@ struct LiveConfig {
 }
 
 /// `Date.parse` for the journal's ISO times: integer milliseconds, nil when it does not parse.
-func jsDateParse(_ at: String) -> Double? { Feed.date(at).map { ($0.timeIntervalSince1970 * 1000).rounded() } }
+/// The hub's own form (main.go `time.RFC3339`, whole seconds) is read by hand: ISO8601DateFormatter costs ~25 µs a call, and
+/// `initialize` on a week's /history of 5k lines spent 0.5 s on main in it (review-metal-s8 F7). Any other form goes to Feed.date.
+func jsDateParse(_ at: String) -> Double? {
+    if let ms = rfc3339Ms(at) { return ms }
+    return Feed.date(at).map { ($0.timeIntervalSince1970 * 1000).rounded() }
+}
+
+/// `YYYY-MM-DDTHH:MM:SS` + `Z` or `±HH:MM`, year ≥ 1900 (the formatter is Julian before 1582), day ≤ 28 (later days go to the
+/// formatter, which knows the month lengths); else nil.
+private func rfc3339Ms(_ s: String) -> Double? {
+    var u = [UInt8](); u.reserveCapacity(25); u.append(contentsOf: s.utf8.prefix(26))
+    guard u.count == 20 || u.count == 25, u[4] == 45, u[7] == 45, u[10] == 84, u[13] == 58, u[16] == 58 else { return nil }
+    func num(_ a: Int, _ n: Int) -> Int? {
+        var v = 0
+        for i in a..<a + n { guard u[i] >= 48, u[i] <= 57 else { return nil }; v = v * 10 + Int(u[i]) - 48 }
+        return v
+    }
+    guard let Y = num(0, 4), let M = num(5, 2), let D = num(8, 2), let h = num(11, 2), let m = num(14, 2), let sec = num(17, 2),
+          Y >= 1900, (1...12).contains(M), (1...28).contains(D), h <= 23, m <= 59, sec <= 59 else { return nil }
+    var offset = 0
+    if u.count == 20 { guard u[19] == 90 else { return nil } }   // Z
+    else {
+        guard u[19] == 43 || u[19] == 45, u[22] == 58, let oh = num(20, 2), let om = num(23, 2), oh <= 23, om <= 59 else { return nil }
+        offset = (oh * 60 + om) * (u[19] == 45 ? -1 : 1)
+    }
+    // days from 1970-01-01 of the proleptic Gregorian date (H. Hinnant, days_from_civil)
+    let y = M <= 2 ? Y - 1 : Y, era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400
+    let doy = (153 * ((M + 9) % 12) + 2) / 5 + D - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    let days = era * 146_097 + doe - 719_468
+    return Double(days * 86_400 + h * 3600 + m * 60 + sec - offset * 60) * 1000
+}
 
 // ---- model.js CityHeat ----------------------------------------------------------------------------------------------------
 final class CityHeat {

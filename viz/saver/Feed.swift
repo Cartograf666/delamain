@@ -117,7 +117,11 @@ final class Feed: NSObject, URLSessionDataDelegate {
     /// GET /history?hours=N, as the live city warms its heat and restores its alerts (section 2.3). nil: no answer.
     func history(hours: Int = 168, _ done: @escaping ([Event]?) -> Void) {
         requests.dataTask(with: url("/history?hours=\(hours)")) { data, _, _ in
-            done(data.flatMap { try? JSONDecoder().decode(History.self, from: $0) }.map { $0.lines ?? [] })
+            // a week is thousands of lines: 20k decode in ~55 ms, so off the main thread; `done` still runs on main (review-metal-s8 F7)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let lines = data.flatMap { try? JSONDecoder().decode(History.self, from: $0) }.map { $0.lines ?? [] }
+                DispatchQueue.main.async { done(lines) }
+            }
         }.resume()
     }
 
