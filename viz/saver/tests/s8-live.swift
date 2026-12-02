@@ -104,23 +104,32 @@ enum S8Live {
             return (cb, cpu)
         }
 
-        var facts: [[String: Any]] = []
+        var facts: [[String: Any]] = [], trace: [[String: Any]] = []
+        // S8_TRACE=a-b: taxi positions and firework stats at every frame a..b (as live-ref.cjs), to localise a divergence
+        let tr = (ProcessInfo.processInfo.environment["S8_TRACE"] ?? "0-0").split(separator: "-").map { Int($0) ?? 0 }
+        func flyers() -> [[Any]] { city.aquarium.fl.map { [$0.state, ($0.x * 100).rounded() / 100, ($0.y * 100).rounded() / 100, ($0.z * 100).rounded() / 100] as [Any] } }
+        func stats() -> [String: Any] { ["queued": city.celebrations.stats.queued, "started": city.celebrations.stats.started, "skipped": city.celebrations.stats.skipped] }
         var stepMs: [Double] = []
-        let dt = 1.0 / 60
+        var last = 0.0, dt = 1.0 / 60
         for f in 1...frames {
             perf = Double(f) * 1000 / 60
+            dt = min(0.05, (perf - last) / 1000); last = perf   // viz.html frame(): the rAF clock's difference, not a fixed 1/60
             for e in events where (e["frame"] as! NSNumber).intValue == f {
                 if let l = e["line"] { live.event(try decode(l) as Event) } else if let s = e["state"] { live.applyState(try decode(s) as State) }
             }
             let s0 = CFAbsoluteTimeGetCurrent()
             city.update(now: perf, dt: dt)
             stepMs.append((CFAbsoluteTimeGetCurrent() - s0) * 1000)
+            // viz.html draws every frame, and drawing moves the simulation (runtime.js drawBolts fires a bolt's sparks and
+            // window cascade, with live.rand(), on its first drawn frame): the painter draws every frame here too.
+            if shots[f] == nil { painter.reset(); city.draw(now: perf, painter: painter) }
+            if tr.count == 2, f >= tr[0], f <= tr[1] { trace.append(["frame": f, "rand": live.randCalls, "fl": city.aquarium.fl.map { [$0.state, $0.x, $0.y, $0.z, $0.phase.isNaN ? 0 : $0.phase, $0.route?.duration ?? 0] as [Any] }, "celebrations": stats()]) }
             guard let name = shots[f] else { continue }
             _ = render(perf, readBack: true)
             try MetalFrameIO.writePNG(read, w, h, to: out.appendingPathComponent("\(name).png"))
             let v = frame.camera
-            facts.append(["name": name, "frame": f, "camera": ["z": v.z, "x": v.x, "y": v.y], "flyers": city.aquarium.fl.map { $0.state }, "fl": city.aquarium.fl.map { [$0.state, ($0.x * 100).rounded() / 100, ($0.y * 100).rounded() / 100, ($0.z * 100).rounded() / 100] as [Any] },
-                          "celebrations": ["queued": city.celebrations.stats.queued, "started": city.celebrations.stats.started, "skipped": city.celebrations.stats.skipped],
+            facts.append(["name": name, "frame": f, "camera": ["z": v.z, "x": v.x, "y": v.y], "flyers": city.aquarium.fl.map { $0.state }, "fl": flyers(),
+                          "celebrations": stats(),
                           "soft": frame.soft.vertexCount, "sharp": frame.sharp.vertexCount, "painterOverflow": painter.overflow,
                           "ringFits": (frame.soft.vertexCount + frame.sharp.vertexCount) * 40 <= RingLayout.painterBytes,
                           "fireworks": city.celebrations.events.map { $0.kind }, "particles": city.celebrations.stats.particles,
@@ -129,7 +138,7 @@ enum S8Live {
                           "alerts": live.alerts.count, "liftedBuildings": frame.lift.filter { $0 != 0 }.count])
             print("wrote \(name).png frame \(f) camera \(v) flyers \(city.aquarium.fl.count) painter \(frame.soft.vertexCount)+\(frame.sharp.vertexCount)")
         }
-        var result: [String: Any] = ["facts": facts]
+        var result: [String: Any] = ["facts": facts, "trace": trace]
         if bench > 0 {
             var gpu: [Double] = [], cpu: [Double] = []
             for i in 0..<(bench + 5) {

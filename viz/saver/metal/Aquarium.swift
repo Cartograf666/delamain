@@ -20,30 +20,273 @@ protocol PainterExtras: PainterAPI {
 /// `Math.round`: halves go up.
 @inline(__always) func jsRound(_ x: Double) -> Double { let f = floor(x); return x - f >= 0.5 ? f + 1 : f }
 
-/// V8's Array.prototype.sort (third_party/v8/builtins/array-sort.tq) for fewer than 64 elements: one natural run, then
-/// binary insertion, the comparator called in V8's order. Needed where the page sorts with `() => live.rand() - .5`.
-/// Returns false (and sorts stably) at 64 or more, where V8 merges runs: s5-sim-parity asserts that never happens.
+/// Chrome's Array.prototype.sort (V8 array-sort.tq), matched call for call against Chrome 158 (s8 sort check): below 16
+/// elements a binary insertion sort from the second element; from 16 TimSort — natural runs, binary insertion up to the
+/// minimum run, run lengths split evenly (`minrun_next`), powersort's merge policy, galloping merges. Needed where the page
+/// sorts with `() => live.rand() - .5`: the number and order of comparator calls move the shared `live.rand()`.
+/// S8: S5's version (one natural run then insertion, a stable sort from 64) drifted from Chrome's rand stream.
+/// Returns false at 64 or more elements: there Node's V8, which s5-sim-parity runs the page in, merges runs differently.
 @discardableResult
 func v8Sort<T>(_ a: inout [T], _ compare: (T, T) -> Double) -> Bool {
-    let n = a.count
-    if n < 2 { return true }
-    if n >= 64 { a = jsSorted(a, compare); return false }
+    let length = a.count
+    if length < 2 { return true }
     func order(_ x: T, _ y: T) -> Double { let v = compare(x, y); return v.isNaN ? 0 : v }
-    var run = 2, previous = a[1]
-    let descending = order(a[1], a[0]) < 0
-    for i in 2..<n {
-        let o = order(a[i], previous)
-        if descending ? o >= 0 : o < 0 { break }
-        previous = a[i]; run += 1
+    var w = a, minGallop = 7
+    let minGallopWins = 7
+    var runBase: [Int] = [], runLength: [Int] = [], runPower: [Int] = []
+
+    func countAndMakeRun(_ lowArg: Int, _ high: Int) -> Int {
+        let low = lowArg + 1
+        if low == high { return 1 }
+        var run = 2, previous = w[low]
+        let descending = order(w[low], w[low - 1]) < 0
+        var i = low + 1
+        while i < high {
+            let o = order(w[i], previous)
+            if descending ? o >= 0 : o < 0 { break }
+            previous = w[i]; run += 1; i += 1
+        }
+        if descending { w[lowArg..<(lowArg + run)].reverse() }
+        return run
     }
-    if descending { a[0..<run].reverse() }
-    for start in max(run, 1)..<n {
-        var left = 0, right = start
-        let pivot = a[start]
-        while left < right { let mid = left + ((right - left) >> 1); if order(pivot, a[mid]) < 0 { right = mid } else { left = mid + 1 } }
-        if left < start { a.remove(at: start); a.insert(pivot, at: left) }
+    func binaryInsertionSort(_ low: Int, _ startArg: Int, _ high: Int) {
+        var start = low == startArg ? startArg + 1 : startArg
+        while start < high {
+            var left = low, right = start
+            let pivot = w[start]
+            while left < right { let mid = left + ((right - left) >> 1); if order(pivot, w[mid]) < 0 { right = mid } else { left = mid + 1 } }
+            var p = start
+            while p > left { w[p] = w[p - 1]; p -= 1 }
+            w[left] = pivot
+            start += 1
+        }
     }
-    return true
+    // GallopLeft / GallopRight over `arr` (the work array or the merge's temp copy), as array-sort.tq.
+    func gallopLeft(_ arr: [T], _ key: T, _ base: Int, _ length: Int, _ hint: Int) -> Int {
+        var lastOfs = 0, offset = 1
+        if order(arr[base + hint], key) < 0 {
+            let maxOfs = length - hint
+            while offset < maxOfs {
+                if order(arr[base + hint + offset], key) >= 0 { break }
+                lastOfs = offset; offset = (offset << 1) + 1
+            }
+            if offset > maxOfs { offset = maxOfs }
+            lastOfs += hint; offset += hint
+        } else {
+            let maxOfs = hint + 1
+            while offset < maxOfs {
+                if order(arr[base + hint - offset], key) < 0 { break }
+                lastOfs = offset; offset = (offset << 1) + 1
+            }
+            if offset > maxOfs { offset = maxOfs }
+            let tmp = lastOfs
+            lastOfs = hint - offset; offset = hint - tmp
+        }
+        lastOfs += 1
+        while lastOfs < offset {
+            let m = lastOfs + ((offset - lastOfs) >> 1)
+            if order(arr[base + m], key) < 0 { lastOfs = m + 1 } else { offset = m }
+        }
+        return offset
+    }
+    func gallopRight(_ arr: [T], _ key: T, _ base: Int, _ length: Int, _ hint: Int) -> Int {
+        var lastOfs = 0, offset = 1
+        if order(key, arr[base + hint]) < 0 {
+            let maxOfs = hint + 1
+            while offset < maxOfs {
+                if order(key, arr[base + hint - offset]) >= 0 { break }
+                lastOfs = offset; offset = (offset << 1) + 1
+            }
+            if offset > maxOfs { offset = maxOfs }
+            let tmp = lastOfs
+            lastOfs = hint - offset; offset = hint - tmp
+        } else {
+            let maxOfs = length - hint
+            while offset < maxOfs {
+                if order(key, arr[base + hint + offset]) < 0 { break }
+                lastOfs = offset; offset = (offset << 1) + 1
+            }
+            if offset > maxOfs { offset = maxOfs }
+            lastOfs += hint; offset += hint
+        }
+        lastOfs += 1
+        while lastOfs < offset {
+            let m = lastOfs + ((offset - lastOfs) >> 1)
+            if order(key, arr[base + m]) < 0 { offset = m } else { lastOfs = m + 1 }
+        }
+        return offset
+    }
+    func mergeLow(_ baseA: Int, _ lengthAArg: Int, _ baseB: Int, _ lengthBArg: Int) {
+        var lengthA = lengthAArg, lengthB = lengthBArg
+        let temp = Array(w[baseA..<(baseA + lengthA)])
+        var dest = baseA, cursorTemp = 0, cursorB = baseB
+        w[dest] = w[cursorB]; dest += 1; cursorB += 1
+        func succeed() { if lengthA > 0 { for i in 0..<lengthA { w[dest + i] = temp[cursorTemp + i] } } }
+        func copyB() { for i in 0..<lengthB { w[dest + i] = w[cursorB + i] }; w[dest + lengthB] = temp[cursorTemp] }
+        lengthB -= 1
+        if lengthB == 0 { return succeed() }
+        if lengthA == 1 { return copyB() }
+        var mg = minGallop
+        while true {
+            var winsA = 0, winsB = 0
+            while true {
+                if order(w[cursorB], temp[cursorTemp]) < 0 {
+                    w[dest] = w[cursorB]; dest += 1; cursorB += 1
+                    winsB += 1; lengthB -= 1; winsA = 0
+                    if lengthB == 0 { return succeed() }
+                    if winsB >= mg { break }
+                } else {
+                    w[dest] = temp[cursorTemp]; dest += 1; cursorTemp += 1
+                    winsA += 1; lengthA -= 1; winsB = 0
+                    if lengthA == 1 { return copyB() }
+                    if winsA >= mg { break }
+                }
+            }
+            mg += 1
+            var first = true
+            while winsA >= minGallopWins || winsB >= minGallopWins || first {
+                first = false
+                mg = max(1, mg - 1); minGallop = mg
+                winsA = gallopRight(temp, w[cursorB], cursorTemp, lengthA, 0)
+                if winsA > 0 {
+                    for i in 0..<winsA { w[dest + i] = temp[cursorTemp + i] }
+                    dest += winsA; cursorTemp += winsA; lengthA -= winsA
+                    if lengthA == 1 { return copyB() }
+                    if lengthA == 0 { return succeed() }
+                }
+                w[dest] = w[cursorB]; dest += 1; cursorB += 1
+                lengthB -= 1
+                if lengthB == 0 { return succeed() }
+                winsB = gallopLeft(w, temp[cursorTemp], cursorB, lengthB, 0)
+                if winsB > 0 {
+                    for i in 0..<winsB { w[dest + i] = w[cursorB + i] }
+                    dest += winsB; cursorB += winsB; lengthB -= winsB
+                    if lengthB == 0 { return succeed() }
+                }
+                w[dest] = temp[cursorTemp]; dest += 1; cursorTemp += 1
+                lengthA -= 1
+                if lengthA == 1 { return copyB() }
+            }
+            mg += 1; minGallop = mg
+        }
+    }
+    func mergeHigh(_ baseA: Int, _ lengthAArg: Int, _ baseB: Int, _ lengthBArg: Int) {
+        var lengthA = lengthAArg, lengthB = lengthBArg
+        let temp = Array(w[baseB..<(baseB + lengthB)])
+        var dest = baseB + lengthB - 1, cursorTemp = lengthB - 1, cursorA = baseA + lengthA - 1
+        w[dest] = w[cursorA]; dest -= 1; cursorA -= 1
+        func succeed() { if lengthB > 0 { for i in 0..<lengthB { w[dest - (lengthB - 1) + i] = temp[i] } } }
+        func copyA() {
+            dest -= lengthA; cursorA -= lengthA
+            for i in stride(from: lengthA - 1, through: 0, by: -1) { w[dest + 1 + i] = w[cursorA + 1 + i] }
+            w[dest] = temp[cursorTemp]
+        }
+        lengthA -= 1
+        if lengthA == 0 { return succeed() }
+        if lengthB == 1 { return copyA() }
+        var mg = minGallop
+        while true {
+            var winsA = 0, winsB = 0
+            while true {
+                if order(temp[cursorTemp], w[cursorA]) < 0 {
+                    w[dest] = w[cursorA]; dest -= 1; cursorA -= 1
+                    winsA += 1; lengthA -= 1; winsB = 0
+                    if lengthA == 0 { return succeed() }
+                    if winsA >= mg { break }
+                } else {
+                    w[dest] = temp[cursorTemp]; dest -= 1; cursorTemp -= 1
+                    winsB += 1; lengthB -= 1; winsA = 0
+                    if lengthB == 1 { return copyA() }
+                    if winsB >= mg { break }
+                }
+            }
+            mg += 1
+            var first = true
+            while winsA >= minGallopWins || winsB >= minGallopWins || first {
+                first = false
+                mg = max(1, mg - 1); minGallop = mg
+                var k = gallopRight(w, temp[cursorTemp], baseA, lengthA, lengthA - 1)
+                winsA = lengthA - k
+                if winsA > 0 {
+                    dest -= winsA; cursorA -= winsA
+                    for i in stride(from: winsA - 1, through: 0, by: -1) { w[dest + 1 + i] = w[cursorA + 1 + i] }
+                    lengthA -= winsA
+                    if lengthA == 0 { return succeed() }
+                }
+                w[dest] = temp[cursorTemp]; dest -= 1; cursorTemp -= 1
+                lengthB -= 1
+                if lengthB == 1 { return copyA() }
+                k = gallopLeft(temp, w[cursorA], 0, lengthB, lengthB - 1)
+                winsB = lengthB - k
+                if winsB > 0 {
+                    dest -= winsB; cursorTemp -= winsB
+                    for i in 0..<winsB { w[dest + 1 + i] = temp[cursorTemp + 1 + i] }
+                    lengthB -= winsB
+                    if lengthB == 1 { return copyA() }
+                    if lengthB == 0 { return succeed() }
+                }
+                w[dest] = w[cursorA]; dest -= 1; cursorA -= 1
+                lengthA -= 1
+                if lengthA == 0 { return succeed() }
+            }
+            mg += 1; minGallop = mg
+        }
+    }
+    func mergeAt(_ i: Int) {
+        var baseA = runBase[i], lengthA = runLength[i]
+        let baseB = runBase[i + 1]
+        var lengthB = runLength[i + 1]
+        runLength[i] = lengthA + lengthB
+        runBase.remove(at: i + 1); runLength.remove(at: i + 1); runPower.remove(at: i + 1)
+        let k = gallopRight(w, w[baseB], baseA, lengthA, 0)
+        baseA += k; lengthA -= k
+        if lengthA == 0 { return }
+        lengthB = gallopLeft(w, w[baseA + lengthA - 1], baseB, lengthB, lengthB - 1)
+        if lengthB == 0 { return }
+        if lengthA <= lengthB { mergeLow(baseA, lengthA, baseB, lengthB) } else { mergeHigh(baseA, lengthA, baseB, lengthB) }
+    }
+
+    if length < 16 { binaryInsertionSort(0, 0, length); a = w; return true }
+    // minimum runs: the boundaries floor(i * length / 2^r), r halvings bring length under 64
+    var r = 0, m = length
+    while m >= 64 { m >>= 1; r += 1 }
+    let mask = (1 << r) - 1
+    var minRunAcc = 0
+    func minRunNext() -> Int { minRunAcc += length; let v = minRunAcc >> r; minRunAcc &= mask; return v }
+    // powersort: the node power of the boundary between the last run and the new one
+    func power(_ s1: Int, _ n1: Int, _ n2: Int) -> Int {
+        var result = 0, x = 2 * s1 + n1, y = x + n1 + n2
+        while true {
+            result += 1
+            if x >= length { x -= length; y -= length } else if y >= length { break }
+            x <<= 1; y <<= 1
+        }
+        return result
+    }
+    var low = 0, remaining = length
+    while remaining != 0 {
+        let minRun = minRunNext()
+        var current = countAndMakeRun(low, low + remaining)
+        if current < minRun {
+            let forced = min(minRun, remaining)
+            binaryInsertionSort(low, low + current, low + forced)
+            current = forced
+        }
+        if let last = runBase.indices.last {
+            let p = power(runBase[last], runLength[last], current)
+            while runLength.count > 1 && runPower[runLength.count - 2] > p { mergeAt(runLength.count - 2) }
+            runPower[runLength.count - 1] = p
+        }
+        runBase.append(low); runLength.append(current); runPower.append(0)
+        low += current; remaining -= current
+    }
+    while runLength.count > 1 {
+        var n = runLength.count - 2
+        if n > 0 && runLength[n - 1] < runLength[n + 1] { n -= 1 }
+        mergeAt(n)
+    }
+    a = w
+    return length < 64
 }
 
 /// A stable sort by a numeric comparator: what V8's sort gives for a consistent comparator.

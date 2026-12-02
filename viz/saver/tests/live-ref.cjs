@@ -79,27 +79,33 @@ fs.writeFileSync(path.join(out, 'scene.json'), JSON.stringify(scene));
     const byFrame = new Map();
     for (const e of events) { if (!byFrame.has(e.frame)) byFrame.set(e.frame, []); byFrame.get(e.frame).push(e); }
     const shots = new Map(captures.map(c => [c.frame, c.name]));
-    const facts = [];
+    const facts = [], trace = [];
+    // S8_TRACE=a-b: taxi positions and firework stats at every frame a..b (no image), to localise a simulation divergence
+    const [ta, tb] = (process.env.S8_TRACE || '0-0').split('-').map(Number);
     for (let f = 1; f <= scene.frames; f++) {
-      const r = await page.evaluate(({f, list, shot, src}) => {
+      const r = await page.evaluate(({f, list, shot, tr, src}) => {
         const t = f * 1000 / 60;
+        if (tr && !layerCity.live.__rc) { const L = layerCity.live, r0 = L.rand.bind(L); L.__rc = 1; L.__n = 0; L.rand = () => { L.__n++; return r0(); }; }
         window.__clock(t);
         for (const e of list) { if (e.line) onLine(src, e.line, false); else applyState(src, e.state); }
         window.__step(t);
-        if (!shot) return null;
         const live = layerCity.live, aq = live.aq;
+        if (tr && !shot) return {frame: f, rand: live.__n, fl: aq.fl.map(q => [q.state, q.x, q.y, q.z, q.phase ?? 0, q.route?.duration ?? 0]),
+          celebrations: aq.celebrations?.stats ? {...aq.celebrations.stats} : null};
+        if (!shot) return null;
         return {png: document.getElementById('gpu-city').toDataURL('image/png'), camera: live.cameraView(),
           flyers: aq.fl.map(q => q.state), fl: aq.fl.map(q => [q.state, +q.x.toFixed(2), +q.y.toFixed(2), +q.z.toFixed(2)]),
           celebrations: aq.celebrations?.stats ? {...aq.celebrations.stats} : null, painter: live.gpu.painter.vertices ?? null};
-      }, {f, list: byFrame.get(f) || [], shot: shots.has(f), src: ORIGIN});
-      if (r) {
+      }, {f, list: byFrame.get(f) || [], shot: shots.has(f), tr: f >= ta && f <= tb, src: ORIGIN});
+      if (f >= ta && f <= tb && r) trace.push({frame: f, rand: r.rand, fl: r.fl, celebrations: r.celebrations});
+      if (r && r.png) {
         const name = shots.get(f);
         fs.writeFileSync(path.join(out, `${name}.png`), Buffer.from(r.png.split(',')[1], 'base64'));
         facts.push({name, frame: f, camera: r.camera, flyers: r.flyers, fl: r.fl, celebrations: r.celebrations, painter: r.painter});
         console.log(`wrote ${name}.png frame ${f} camera ${JSON.stringify(r.camera)} flyers ${r.flyers.length}`);
       }
     }
-    fs.writeFileSync(path.join(out, 'page-facts.json'), JSON.stringify({facts, errors}, null, 1));
+    fs.writeFileSync(path.join(out, 'page-facts.json'), JSON.stringify({facts, trace, errors}, null, 1));
     if (errors.length) { console.error('page errors:\n' + errors.join('\n')); process.exitCode = 1; }
     await ctx.close();
   } finally { await browser.close(); }

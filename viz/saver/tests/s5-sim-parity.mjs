@@ -25,6 +25,19 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { ensureVmModules, loadCity } from '../metal/stub-webgl.mjs';
 
+// The page runs in Chrome, whose sort (V8 array-sort.tq as of Chrome 158) takes fewer than 16 elements through a binary
+// insertion from the second element, without Node's natural-run pass; from 16 to 63 both agree (S8 sort check). A random
+// comparator (bolts) makes the difference visible in live.rand(), so the page's vm and the sort check sort short arrays so.
+function chromeShortSort(a, compare) {
+  for (let start = 1; start < a.length; start++) {
+    const pivot = a[start]; let left = 0, right = start;
+    while (left < right) { const mid = left + ((right - left) >> 1); if (+compare(pivot, a[mid]) < 0) right = mid; else left = mid + 1; }
+    for (let p = start; p > left; p--) a[p] = a[p - 1];
+    a[left] = pivot;
+  }
+  return a;
+}
+
 ensureVmModules();
 const here = path.dirname(fileURLToPath(import.meta.url));
 const viz = path.resolve(here, '../..');
@@ -162,7 +175,9 @@ if (!reduce) {
     });
   });
   js.sort = input.sort.map(([seed, len]) => { const rng = mulberry(seed); let calls = 0; const a = Array.from({ length: len }, (_, i) => i);
-    a.sort(() => { calls++; return rng() - .5; }); return [a, calls]; });
+    const compare = () => { calls++; return rng() - .5; };
+    if (a.length < 16) chromeShortSort(a, compare); else a.sort(compare);
+    return [a, calls]; });
   // bit patterns both ways: Foundation's JSON parser can round a 17-digit decimal to the neighbouring double
   const bits = v => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, v); return d.getBigUint64(0).toString(16).padStart(16, '0'); };
   js.atan2 = input.atan2.map(([y, x]) => bits(Math.atan2(y, x)));
@@ -294,6 +309,9 @@ function makeContext(responses) {
   };
   sandbox.globalThis = sandbox;
   const context = vm.createContext(sandbox);
+  vm.runInContext(`{const native = Array.prototype.sort, short = ${chromeShortSort};
+    Array.prototype.sort = function (compare) {
+      return typeof compare === 'function' && Array.isArray(this) && this.length < 16 ? short(this, compare) : native.call(this, compare); };}`, context);
   vm.runInContext(code, context, { filename: 's5-page.js' });
   return context;
 }
