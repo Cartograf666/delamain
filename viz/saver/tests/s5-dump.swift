@@ -151,6 +151,10 @@ struct S5Dump {
         func dn(_ v: Any) -> Double { Double(bitPattern: UInt64(v as! String, radix: 16)!) }
         func hex(_ v: Double) -> String { let h = String(v.bitPattern, radix: 16); return String(repeating: "0", count: 16 - h.count) + h }
         out["atan2"] = (I["atan2"] as! [[Any]]).map { c in hex(jsAtan2(dn(c[0]), dn(c[1]))) }
+        out["patrol"] = (I["patrol"] as! [[String: Any]]).map { c -> Int in
+            let L = (c["L"] as! [Any]).map(p2), H = (c["H"] as! [[Any]]).map { (g: p2($0[0]), t: d($0[1])) }, r = d(c["r"])
+            return Aquarium.patrolPick(L, p2(c["m"]), H, d(c["now"]), { r })
+        }
         out["sort"] = (I["sort"] as! [[NSNumber]]).map { c -> [Any] in
             let rng = Mulberry(c[0].uint32Value)
             var calls = 0, a = Array(0..<c[1].intValue)

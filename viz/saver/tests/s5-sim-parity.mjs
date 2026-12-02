@@ -167,6 +167,20 @@ if (!reduce) {
   const bits = v => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, v); return d.getBigUint64(0).toString(16).padStart(16, '0'); };
   js.atan2 = input.atan2.map(([y, x]) => bits(Math.atan2(y, x)));
   input.atan2 = input.atan2.map(p => p.map(bits));
+  // runtime.js patrol(): the page's own function (with D2, byNear, mainOf, toward) on random territories, heat and draws
+  const rt = read('assets/gl/runtime.js');
+  const patrolOf = new Function('live', 'hot', `${grab(rt, 'D2')}\n${grab(rt, 'mainOf')}\n${grab(rt, 'toward')}\n${grab(rt, 'patrol')}\nreturn patrol;`);
+  input.patrol = []; js.patrol = [];
+  for (let i = 0; i < 5000; i++) {
+    const c = [U(0, 1800), U(0, 780)], near = () => [c[0] + U(-260, 260), c[1] + U(-130, 130)];
+    const slots = Array.from({ length: 1 + I(8) }, () => ({ g: near() })), m = near(), now = U(0, 400000);
+    const H = Array.from({ length: I(13) }, () => ({ g: near(), t: now - U(0, 300000) })), r0 = r(), cur = r() < .7 ? slots[I(slots.length)] : null;
+    const L = slots.filter(P => P !== cur);
+    if (!L.length) continue;
+    const t = patrolOf({ rand: () => r0 }, new Map([['t', H]]))({ slot: cur && { par: cur } }, { id: 't', p: { stages: [] }, main: { g: m }, slots }, now);
+    input.patrol.push({ L: L.map(P => P.g), m, H: H.map(h => [h.g, h.t]), now, r: r0 });
+    js.patrol.push(L.indexOf(t.pads[0]));
+  }
   const sw = run('func', input);
   check('flight.plan: route, climb/approach arcs, duration on 200 random trips (1e-9)', diff(js.plan.map(p => p.route), sw.plan.map(p => p.route), 1e-9, 'plan'));
   check('flight.sample: x, y, z, heading at 11 progress values per route (1e-9)', diff(js.plan.map(p => p.sample), sw.plan.map(p => p.sample), 1e-9, 'sample'));
@@ -177,6 +191,7 @@ if (!reduce) {
   check('lighting.arrivalFrame: per-building scale and each beam gain/pulse/wall/pulseLight, 200 sets x 6 times (1e-9)', diff(js.arrival, sw.arrival, 1e-9, 'arrival'));
   check('lighting.landing admit/frame/envelope: 200 sequences of 12 operations (1e-9)', diff(js.landing, sw.landing, 1e-9, 'landing'));
   check('Math.atan2 as V8 (fdlibm) on 10 000 pairs with zeros, infinities, NaN (exact bits)', diff(js.atan2, sw.atan2, 0, 'atan2'));
+  check(`runtime.js patrol: weights by distance and heat, the pick, on ${js.patrol.length} random territories (exact index)`, diff(js.patrol, sw.patrol, 0, 'patrol'));
   check('V8 Array.prototype.sort with a random comparator, 200 arrays of 0..63: order and comparator calls (exact)', diff(js.sort, sw.sort, 0, 'sort'));
 }
 
@@ -194,22 +209,24 @@ const fixture = n => json(`saver/tests/fixtures/${n}`);
 const scenario = fixture('scenario.json');
 const cityData = fixture('city.json');
 cityData.projects.push(...scenario.cityPatch.projects);
-// Review round 1 (hand-written, the recorded files stay as they are): three territories own the plots under landing pads
-// (riviera: fixture-1 pads 36, 31, 35, 33; fixture-4 pads 34, 37, 32, 30; core: fixture-6 pads 10, 6, 0, 9; a reserved
-// plot under core pad 4 stays nobody's slot), so their working cabs patrol, with enough free slots for the pick to matter; one
-// project closed (no territory, no hub lot), one dim (light .1: silent, slower turnaround). At CITY_FRAME a new /city
-// object closes one more project (its stage closed by patch-2, its cabs still in town) and dims a patrolling territory:
-// both sides must rebuild. The page throws (ensureCab, worldOf: st.hub.lot is null) when /state or a journal line reaches
-// a stage whose hub lost its lot to a closed project, so the closed projects are those no later line or worker reaches:
+// Review round 1 (hand-written, the recorded files stay as they are): four territories own the plots under landing pads,
+// more slots than cabs, so a patrol's pick decides where a cab flies (with fewer, every pick met a taken slot and the
+// patrol weights went unchecked): fixture-1 riviera pads 30, 31, 33, 35, 36; fixture-4 riviera 32, 34, 37 and smelter
+// 42, 43; fixture-6 core 0-3, 6, 8-10; fixture-3 heights 49-55. A reserved plot (core pad 4) is nobody's slot. One project
+// is closed (no territory), one dim (light .1: silent, slower turnaround). At CITY_FRAME a new /city object dims fixture-3
+// (a patrolling territory) and closes fixture-5's project (its stage closed by patch-2, its cabs still in town): both
+// sides must rebuild their territories. The page throws (ensureCab, worldOf: st.hub.lot is null) when /state or a journal
+// line reaches a stage whose hub lost its lot to a closed project, so the closed projects are those nothing reaches later:
 // backlog-alpha (its stage's hub stands on backlog-beta's plot; alpha- lines get no territory) and fixture-5's.
 const proj = (c, id) => c.projects.find(p => p.id === id);
 const own = (c, owner, ids, reserved = false) => { for (const o of c.plotOwners) if (ids.includes(o.id)) Object.assign(o, { owner, reserved }); };
-own(cityData, '/fixture/claude-agent-hub', [351, 408, 1925, 2061]); own(cityData, '/fixture/claude-agent-hub', [2177], true);
-own(cityData, '/fixture/raft-ceo-workspace', [1817, 1830, 2036, 403]);
-own(cityData, '/fixture/project-estimator', [425, 2154, 480, 2692]);
-proj(cityData, '/fixture/backlog-alpha').closed = true; proj(cityData, '/fixture/dolya').light = .1;
+own(cityData, '/fixture/claude-agent-hub', [403, 408, 2061, 1925, 351]); own(cityData, '/fixture/claude-agent-hub', [2177], true);
+own(cityData, '/fixture/raft-ceo-workspace', [2036, 1817, 1830, 2722, 1757]);
+own(cityData, '/fixture/project-estimator', [480, 2556, 2736, 2655, 2154, 2698, 2692, 425]);
+own(cityData, '/fixture/dolya', [2740, 3010, 2728, 3012, 3584, 3023, 3704]);
+proj(cityData, '/fixture/backlog-alpha').closed = true; proj(cityData, '/fixture/personal-fin-assistant').light = .1;
 const cityLater = structuredClone(cityData), CITY_FRAME = 3600;
-proj(cityLater, '/fixture/claude-agent-hub').light = .1; proj(cityLater, '/fixture/personal-fin-assistant').closed = true;
+proj(cityLater, '/fixture/dolya').light = .1; proj(cityLater, '/fixture/personal-fin-assistant').closed = true;
 const SRC = 'http://fixture';
 
 /** The painter's call stream: the name and the arguments, styles as numbers (rgba 0..255 and alpha; gradients with stops). */

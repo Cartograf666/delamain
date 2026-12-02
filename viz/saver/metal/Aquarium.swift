@@ -374,15 +374,20 @@ final class Aquarium: SimModule, LineDispatcher {
         hot[T.id] = Array(L.suffix(12))
     }
     private func patrol(_ f: AqFlyer, _ T: AqTerritory, _ now: Double) -> AqTarget {
-        let H = hot[T.id] ?? [], m = mainOf(T).g, L = T.slots.filter { $0 !== f.slot?.par }
+        let L = T.slots.filter { $0 !== f.slot?.par }
+        return toward(L[Self.patrolPick(L.map(\.g), mainOf(T).g, hot[T.id] ?? [], now, live.rand)], T, strict: true)
+    }
+    /// runtime.js `patrol`'s weights and pick, apart so the parity can check it on random inputs: the index into L.
+    static func patrolPick(_ L: [SIMD2<Double>], _ m: SIMD2<Double>, _ H: [(g: SIMD2<Double>, t: Double)], _ now: Double, _ rand: () -> Double) -> Int {
+        let D2 = { (a: SIMD2<Double>, b: SIMD2<Double>) in jsHypot(a.x - b.x, (a.y - b.y) * 2) }
         var sum = 0.0
-        let acc = L.map { P -> Double in
-            var v = 0.6 + exp(-D2(P.g, m) / 160)
-            for h in H { v += 2.5 * exp(-(now - h.t) / 90000) * exp(-D2(P.g, h.g) / 90) }
+        let acc = L.map { g -> Double in
+            var v = 0.6 + exp(-D2(g, m) / 160)
+            for h in H { v += 2.5 * exp(-(now - h.t) / 90000) * exp(-D2(g, h.g) / 90) }
             sum += v; return sum
         }
-        let r = live.rand() * sum
-        return toward(L[max(0, acc.firstIndex { $0 >= r } ?? -1)], T, strict: true)
+        let r = rand() * sum
+        return max(0, acc.firstIndex { $0 >= r } ?? -1)
     }
     // Addressee from the journal line's parsed `to`: @owner, @hub <stage>, @role; unaddressed or unresolvable goes to the stage's hub.
     private func addressee(_ src: String?, _ ev: Event?) -> AqDest? {

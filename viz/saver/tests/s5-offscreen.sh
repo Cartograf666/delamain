@@ -46,7 +46,7 @@ mutate rng-order metal/Aquarium.swift 's/let h = rnd\(0, 6\.28\), ph = rnd\(0, 6
 mutate bank metal/Aquarium.swift 's/turn \* 1\.4\)/turn * 1.5)/'
 mutate cargo-px metal/Aquarium.swift 's/cargoPx = \[26\.0, 31, 35\]/cargoPx = [26.0, 31, 36]/'
 # review round 1: owned-slot territories and patrol (finding 2), the /city refresh (1), reduced motion (3)
-mutate patrol-decay metal/Aquarium.swift 's/D2\(P\.g, m\) \/ 160/D2(P.g, m) \/ 150/'
+mutate patrol-decay metal/Aquarium.swift 's/D2\(g, m\) \/ 160/D2(g, m) \/ 150/'
 mutate territory-own metal/Aquarium.swift 's/\$0\.reserved != true/\$0.reserved == true/'
 mutate patrol-off metal/Aquarium.swift 's/f\.work && T\.slots\.count > 1/f.work \&\& T.slots.count > 99/'
 mutate city-version metal/LiveState.swift 's/\n        cityVersion \+= 1//'
