@@ -23,10 +23,10 @@ const houses = [...new Map(live.pads.map(p => { const b = at(...p.g); return [b.
 // Each hub gets a view centred on its raised bounding box. Three things must hold, and a candidate that fails one is not used:
 //  1. the view is one the camera clamp leaves alone (the page's clampCamera and the port's would move it otherwise);
 //  2. the box plus a margin lies inside the view (the roof and the ground line are in the frame);
-//  3. the hub is VISIBLE: rendered raised and rendered plain, the crop differs (PSNR < VISIBLE dB). A taller neighbour in front hides
+//  3. the hub is VISIBLE (and the most visible of PROBES candidates): rendered raised and rendered plain, the crop differs (PSNR < VISIBLE dB). A taller neighbour in front hides
 //     a hub completely; its frame would then check nothing, and so would a lift-0 control on it.
 // The closed hub stands plain (factor 1); it is framed and probed as if it were raised to 2.4x, so a closed hub wrongly raised is visible.
-const SW = S.w, SH = S.h, sc = Math.max(W / SW, H / SH) * Z, vw = W / sc, vh = H / sc, MARGIN = 8, VISIBLE = 35;   // scene units; sc: css px per unit
+const SW = S.w, SH = S.h, sc = Math.max(W / SW, H / SH) * Z, vw = W / sc, vh = H / sc, MARGIN = 8, VISIBLE = 35, PROBES = 8;   // scene units; sc: css px per unit
 const kinds = [['fresh', 0, true, 0, 1.5, 1.5], ['175k-question', 175000, true, 1, 2, 2], ['350k', 350000, true, 0, 2.4, 2.4], ['closed', 350000, false, 0, 1, 2.4]];   // name, ctx, open, questions, factor, framed as
 // the raised box of a plain building at factor k: every point as it stands, the roof and the equipment up by the wall height x (k - 1)
 const box = (b, k) => { const pts = b.surfaces.flatMap(f => f.points); return {x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])), y0: Math.min(...pts.map(p => p[1])) - wall(b) * (k - 1), y1: Math.max(...pts.map(p => p[1]))}; };
@@ -70,17 +70,17 @@ async function serve(page) {
       const fit = houses.filter(b => !used.has(b.id) && viewOf(b, framed).fits);
       if (fit.length < 4) throw Error(`${name}: only ${fit.length} candidate buildings fit an unclamped view at factor ${framed}`);
       const start = Math.floor(fit.length * (i + 0.5) / kinds.length);
-      let chosen = null;
-      for (let j = 0; j < fit.length && !chosen; j++) {
+      let chosen = null, best = Infinity;   // the most visible of up to PROBES candidates: a hub half hidden behind a neighbour is a weak check
+      for (let j = 0; j < Math.min(fit.length, PROBES); j++) {
         const b = fit[(start + j) % fit.length], v = viewOf(b, framed);
         const plainShot = await probe.evaluate(([view, T]) => window.shot(view, T).png, [[Z, v.x, v.y], 1000]);
-        clock += 30000; await probe.evaluate(([list, now]) => window.hubs(list, now), [[{building: b.id, ctx: 350000, open: true}], clock]);
+        clock += 30000; await probe.evaluate(([list, now]) => window.hubs(list, now), [[{building: b.id, ctx: open ? ctx : 350000, open: true}], clock]);
         const raisedShot = await probe.evaluate(([view, T]) => window.shot(view, T).png, [[Z, v.x, v.y], 1000]);
         clock += 30000; await probe.evaluate(([list, now]) => window.hubs(list, now), [[], clock]);   // back to a plain house
         const dB = await probe.evaluate(([a, c, crop]) => window.psnr(a, c, crop), [plainShot, raisedShot, v.crop]);
         report.probes.push({view: name, building: b.id, psnr: dB});
         console.log(`probe ${name}: building ${b.id} raised vs plain, crop PSNR ${dB.toFixed(1)} dB ${dB < VISIBLE ? 'visible' : 'hidden'}`);
-        if (dB < VISIBLE) chosen = b;
+        if (dB < VISIBLE && dB < best) { chosen = b; best = dB; }
       }
       if (!chosen) throw Error(`${name}: no candidate hub is visible in its view`);
       used.add(chosen.id); hubs.push({name, building: chosen.id, ctx, open, questions, k, framed});
