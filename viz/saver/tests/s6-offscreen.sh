@@ -114,9 +114,10 @@ if [ -d "$pw/playwright" ] && [ -x "/Applications/Google Chrome.app/Contents/Mac
     echo "INFO lift 0 against the whole-frame live thresholds: $(grep -c '^FAIL' "$tmp/nolift.log") of 8 frames fail (not an expectation: see the report)"
     frame_mutation height-factor metal/Hubs.swift 's/15 \+ 9 \* t\)/15 + 0 * t)/' "175k-question,350k"                     # the context is ignored: 1.5x for all
     frame_mutation factor-rounding metal/Hubs.swift 's/\.rounded\(\.toNearestOrAwayFromZero\) \/ 10/.rounded(.down) \/ 10/' "175k-question"   # 1.9x instead of 2.0x
+    frame_mutation closed-ignored metal/Hubs.swift 's/    if !open \{ return 1 \}\n//' "closed"                                      # a closed hub raised like an open one
     frame_mutation lift-scale metal/Growth.swift 's/Float\(liftCoefficient\(b\.id\)\)/Float(liftCoefficient(b.id) * 0.93)/' "fresh,175k-question,350k"
     mkdir -p "$shots/ref" "$shots/metal" "$shots/compare"
-    cp "$tmp/ref"/*.png "$tmp/ref/spec.json" "$shots/ref/"; cp "$tmp/metal"/*.png "$shots/metal/"; cp "$tmp/compare"/* "$shots/compare/" 2>/dev/null
+    cp "$tmp/ref"/*.png "$tmp/ref/spec.json" "$tmp/ref/ref.json" "$shots/ref/"; cp "$tmp/metal"/*.png "$shots/metal/"; cp "$tmp/compare"/* "$shots/compare/" 2>/dev/null
   else fail "s6-frame renders the four hubs"; tail -5 "$tmp/render.log"; fi
 else
   echo "NOT RUN frozen frames: no Playwright at $pw or no Chrome"; notrun=$((notrun + 1))

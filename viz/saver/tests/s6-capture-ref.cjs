@@ -19,49 +19,83 @@ const wall = b => Math.max(0, ...b.surfaces.filter(f => f.kind === 'wall').map(f
 const at = (x, y) => S.buildings.reduce((a, b) => Math.hypot(b.ground[0] - x, b.ground[1] - y) < Math.hypot(a.ground[0] - x, a.ground[1] - y) ? b : a, S.buildings[0]);
 const plain = b => b.surfaces.filter(f => f.kind === 'roof').length === 1 && Math.max(...b.surfaces.filter(f => f.kind === 'wall').map(f => f.points[1][1] - f.points[2][1])) - Math.min(...b.surfaces.filter(f => f.kind === 'wall').map(f => f.points[1][1] - f.points[2][1])) <= .05;
 const houses = [...new Map(live.pads.map(p => { const b = at(...p.g); return [b.id, b]; })).values()].filter(b => plain(b) && wall(b) >= 20 && wall(b) <= 60);
-// Each hub gets a view centred on its raised bounding box. The view must be one the camera clamp leaves alone (the page's clampCamera
-// and the port's both would move it otherwise and the hub could fall out of the frame), and the bounding box plus a margin must lie
-// inside it: candidates that fail either are not used. The expected factors are asserted against the page's own after the run.
-const SW = S.w, SH = S.h, sc = Math.max(W / SW, H / SH) * Z, vw = W / sc, vh = H / sc, MARGIN = 8;   // scene units; sc: css px per unit
-const kinds = [['fresh', 0, true, 0, 1.5], ['175k-question', 175000, true, 1, 2], ['350k', 350000, true, 0, 2.4], ['closed', 350000, false, 0, 1]];
+
+// Each hub gets a view centred on its raised bounding box. Three things must hold, and a candidate that fails one is not used:
+//  1. the view is one the camera clamp leaves alone (the page's clampCamera and the port's would move it otherwise);
+//  2. the box plus a margin lies inside the view (the roof and the ground line are in the frame);
+//  3. the hub is VISIBLE: rendered raised and rendered plain, the crop differs (PSNR < VISIBLE dB). A taller neighbour in front hides
+//     a hub completely; its frame would then check nothing, and so would a lift-0 control on it.
+// The closed hub stands plain (factor 1); it is framed and probed as if it were raised to 2.4x, so a closed hub wrongly raised is visible.
+const SW = S.w, SH = S.h, sc = Math.max(W / SW, H / SH) * Z, vw = W / sc, vh = H / sc, MARGIN = 8, VISIBLE = 35;   // scene units; sc: css px per unit
+const kinds = [['fresh', 0, true, 0, 1.5, 1.5], ['175k-question', 175000, true, 1, 2, 2], ['350k', 350000, true, 0, 2.4, 2.4], ['closed', 350000, false, 0, 1, 2.4]];   // name, ctx, open, questions, factor, framed as
 // the raised box of a plain building at factor k: every point as it stands, the roof and the equipment up by the wall height x (k - 1)
 const box = (b, k) => { const pts = b.surfaces.flatMap(f => f.points); return {x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])), y0: Math.min(...pts.map(p => p[1])) - wall(b) * (k - 1), y1: Math.max(...pts.map(p => p[1]))}; };
 const viewOf = (b, k) => {
   const r = box(b, k), x = (r.x0 + r.x1) / 2 - vw / 2, y = (r.y0 + r.y1) / 2 - vh / 2;
-  return {box: r, x, y, fits: x >= 0 && y >= 0 && x <= SW - vw && y <= SH - vh && r.x1 - r.x0 + 2 * MARGIN <= vw && r.y1 - r.y0 + 2 * MARGIN <= vh};
+  const px = (X, Y) => [(X - x) * sc * DPR, (Y - y) * sc * DPR], m = MARGIN * sc * DPR, [x0, y0] = px(r.x0, r.y0), [x1, y1] = px(r.x1, r.y1);
+  return {box: r, x, y, crop: [Math.floor(x0 - m), Math.floor(y0 - m), Math.ceil(x1 + m), Math.ceil(y1 + m)],
+    fits: x >= 0 && y >= 0 && x <= SW - vw && y <= SH - vh && r.x1 - r.x0 + 2 * MARGIN <= vw && r.y1 - r.y0 + 2 * MARGIN <= vh};
 };
-const used = new Set();
-const hubs = kinds.map(([name, ctx, open, questions, k], i) => {
-  const fit = houses.filter(b => !used.has(b.id) && viewOf(b, k).fits);
-  if (fit.length < 4) throw Error(`${name}: only ${fit.length} candidate buildings fit an unclamped view at factor ${k}`);
-  const b = fit[Math.floor(fit.length * (i + 0.5) / kinds.length)]; used.add(b.id);
-  return {name, building: b.id, ctx, open, questions, k};
-});
-const views = hubs.map(h => {
-  const b = S.buildings[h.building], v = viewOf(b, h.k), px = (x, y) => [(x - v.x) * sc * DPR, (y - v.y) * sc * DPR], m = MARGIN * sc * DPR;
-  const [x0, y0] = px(v.box.x0, v.box.y0), [x1, y1] = px(v.box.x1, v.box.y1);
-  const crop = [Math.floor(x0 - m), Math.floor(y0 - m), Math.ceil(x1 + m), Math.ceil(y1 + m)];   // device px, the raised box plus the margin
-  if (crop[0] < 0 || crop[1] < 0 || crop[2] > W * DPR || crop[3] > H * DPR) throw Error(`${h.name}: the crop ${crop} leaves the frame`);
-  return {name: h.name, z: Z, x: v.x, y: v.y, box: v.box, crop};
-});
-const spec = {size: [W, H], dpr: DPR, times: TIMES, hubs: hubs.map(({k, ...h}) => ({...h, factor: k})), list: hubs.map(h => ({building: h.building, ctx: h.ctx, open: h.open})), views};
-fs.writeFileSync(path.join(out, 'spec.json'), JSON.stringify(spec, null, 1));
+
+async function serve(page) {
+  await page.route('http://s6.local/**', route => {
+    const p = new URL(route.request().url()).pathname;
+    const file = p === '/s6-ref.html' ? path.join(__dirname, 's6-ref.html') : path.join(viz, p);
+    if (!file.startsWith(viz) || !fs.existsSync(file)) return route.fulfill({status: 404, body: 'not found'});
+    return route.fulfill({contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file)});
+  });
+  await page.goto('http://s6.local/s6-ref.html');
+  await page.waitForFunction(() => window.ready === true, null, {timeout: 60000});
+}
 
 (async () => {
   const browser = await chromium.launch({headless: true, executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', args: ['--use-angle=metal']});
-  const report = {errors: [], shots: [], factors: null};
+  const report = {errors: [], shots: [], factors: null, probes: []};
   try {
+    const watch = page => { page.on('pageerror', e => report.errors.push(String(e))); page.on('console', m => { if (m.type() === 'error') report.errors.push(m.text()); }); };
+
+    // ---- choosing the hubs: a probe page with reduced motion (a raised hub drops back at once, so one page probes every candidate)
+    const probe = await browser.newPage({viewport: {width: W, height: H}, deviceScaleFactor: DPR, reducedMotion: 'reduce'});
+    watch(probe); await serve(probe);
+    await probe.evaluate(() => { window.psnr = async (a, b, [x0, y0, x1, y1]) => {
+      const load = u => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = u; });
+      const px = async u => { const i = await load(u), c = document.createElement('canvas'); c.width = x1 - x0; c.height = y1 - y0;
+        c.getContext('2d').drawImage(i, x0, y0, x1 - x0, y1 - y0, 0, 0, x1 - x0, y1 - y0); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data; };
+      const A = await px(a), B = await px(b); let se = 0, n = 0;
+      for (let i = 0; i < A.length; i += 4) for (let c = 0; c < 3; c++) { const d = A[i + c] - B[i + c]; se += d * d; n++; }
+      return se === 0 ? 99 : 10 * Math.log10(255 * 255 / (se / n)); }; });
+    const used = new Set(); let clock = 1000;
+    const hubs = [];
+    for (const [i, [name, ctx, open, questions, k, framed]] of kinds.entries()) {
+      const fit = houses.filter(b => !used.has(b.id) && viewOf(b, framed).fits);
+      if (fit.length < 4) throw Error(`${name}: only ${fit.length} candidate buildings fit an unclamped view at factor ${framed}`);
+      const start = Math.floor(fit.length * (i + 0.5) / kinds.length);
+      let chosen = null;
+      for (let j = 0; j < fit.length && !chosen; j++) {
+        const b = fit[(start + j) % fit.length], v = viewOf(b, framed);
+        const plainShot = await probe.evaluate(([view, T]) => window.shot(view, T).png, [[Z, v.x, v.y], 1000]);
+        clock += 30000; await probe.evaluate(([list, now]) => window.hubs(list, now), [[{building: b.id, ctx: 350000, open: true}], clock]);
+        const raisedShot = await probe.evaluate(([view, T]) => window.shot(view, T).png, [[Z, v.x, v.y], 1000]);
+        clock += 30000; await probe.evaluate(([list, now]) => window.hubs(list, now), [[], clock]);   // back to a plain house
+        const dB = await probe.evaluate(([a, c, crop]) => window.psnr(a, c, crop), [plainShot, raisedShot, v.crop]);
+        report.probes.push({view: name, building: b.id, psnr: dB});
+        console.log(`probe ${name}: building ${b.id} raised vs plain, crop PSNR ${dB.toFixed(1)} dB ${dB < VISIBLE ? 'visible' : 'hidden'}`);
+        if (dB < VISIBLE) chosen = b;
+      }
+      if (!chosen) throw Error(`${name}: no candidate hub is visible in its view`);
+      used.add(chosen.id); hubs.push({name, building: chosen.id, ctx, open, questions, k, framed});
+    }
+    await probe.close();
+
+    const views = hubs.map(h => { const v = viewOf(S.buildings[h.building], h.framed); return {name: h.name, z: Z, x: v.x, y: v.y, box: v.box, crop: v.crop}; });
+    for (const v of views) if (v.crop[0] < 0 || v.crop[1] < 0 || v.crop[2] > W * DPR || v.crop[3] > H * DPR) throw Error(`${v.name}: the crop ${v.crop} leaves the frame`);
+    const spec = {size: [W, H], dpr: DPR, times: TIMES, hubs: hubs.map(({k, framed, ...h}) => ({...h, factor: k, framedAs: framed})),
+      list: hubs.map(h => ({building: h.building, ctx: h.ctx, open: h.open})), views};
+    fs.writeFileSync(path.join(out, 'spec.json'), JSON.stringify(spec, null, 1));
+
+    // ---- the reference frames
     const page = await browser.newPage({viewport: {width: W, height: H}, deviceScaleFactor: DPR, reducedMotion: 'no-preference'});
-    page.on('pageerror', e => report.errors.push(String(e)));
-    page.on('console', m => { if (m.type() === 'error') report.errors.push(m.text()); });
-    await page.route('http://s6.local/**', route => {
-      const p = new URL(route.request().url()).pathname;
-      const file = p === '/s6-ref.html' ? path.join(__dirname, 's6-ref.html') : path.join(viz, p);
-      if (!file.startsWith(viz) || !fs.existsSync(file)) return route.fulfill({status: 404, body: 'not found'});
-      return route.fulfill({contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file)});
-    });
-    await page.goto('http://s6.local/s6-ref.html');
-    await page.waitForFunction(() => window.ready === true, null, {timeout: 60000});
+    watch(page); await serve(page);
     report.factors = await page.evaluate(([list, now]) => window.hubs(list, now), [spec.list, 1000]);
     console.log('page hub factors', JSON.stringify(report.factors));
     for (const h of hubs) {   // the page's own factor of each hub is the factor the frames were framed for
