@@ -80,7 +80,9 @@ final class LiveHUD: HUDProvider {
         let n = live.counts()
         brand.string = attributed([("DELAMAIN", mono(16), Pal.magenta, 1, 16 * s * 0.38)])
         brand.bounds = CGRect(x: 0, y: 0, width: 300 * s, height: 22 * s); brand.anchorPoint = .zero; brand.position = CGPoint(x: 26 * s, y: 22 * s)
+        // viz.html writes "name   ·   counts" as the text of a div: HTML collapses the white space, so the page shows one space
         let subText = "\(live.online ? "● " : "○ ")\(live.machineName)   ·   \(S.count(n.stages, n.workers, n.busy))"
+            .replacingOccurrences(of: " +", with: " ", options: .regularExpression)
         sub.set(subText, 13 * s)
         sub.anchorPoint = .zero; sub.position = CGPoint(x: 26 * s, y: (22 + 22 + 5) * s)
 
@@ -113,7 +115,7 @@ final class LiveHUD: HUDProvider {
             (t as NSString).size(withAttributes: [.font: Self.pageFont(px)]).width + spacing * CGFloat(t.count)
         }
         // #hud: left 26, top 22, as wide as its widest child (.brand, .sub, #roster 250 + its 2 px border)
-        let hudW = max(width("DELAMAIN", 16, spacing: 16 * 0.38), width(subText.replacingOccurrences(of: " +", with: " ", options: .regularExpression), 13), 252)
+        let hudW = max(width("DELAMAIN", 16, spacing: 16 * 0.38), width(subText, 13), 252)
         let brand = CGRect(x: 26, y: 22, width: hudW, height: 16 * L)
         let sub = CGRect(x: 26, y: brand.maxY + 5, width: hudW, height: 13 * L)
         // #roster: margin-top 14, padding 6 0, max-height 100vh - 250; rows: the header (11px, its hint in a smaller font),
