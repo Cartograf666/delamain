@@ -70,7 +70,12 @@ const [A, B, Cc, Dd, E, F, X] = ['claude-agent-hub', 'dolya', 'personal-fin-assi
 
 const pure = {
   schedule: KINDS.flatMap(kind => Array.from({length: 25}, () => ({kind, seq: Array.from({length: 48}, () => R())}))),
-  passGain: Array.from({length: 400}, () => [KINDS[I(0, 3)], U(0, 200), U(0, 150), U(-500, 4500)]),
+  passGain: Array.from({length: 400}, () => [KINDS[I(0, 3)], U(0, 200), U(0, 150), U(-500, 4500)])
+    // each pass's edge: d just inside and outside share * reach, at the front's rise, peak and mid-decay
+    .concat(['pr-merged', 'release'].flatMap(k => C.PASSES[k].flatMap(p => [40, 120].flatMap(r => [0.995, 1.005].flatMap(f => {
+      const d = p.share * r * f, on = p.at + d / C.WAVE.speed * 1000;
+      return [on + C.WAVE.rise / 2, on + C.WAVE.rise, on + C.WAVE.rise + C.WAVE.decay / 2].map(a => [k, d, r, a]);
+    }))))),
   durationOf: Array.from({length: 120}, () => [KINDS[I(0, 3)], U(0, 160), U(0, 3000)]),
   centralPlots: KINDS.flatMap(kind => [...city0.projects.map(p => ({kind, project: p.id, mainPlot: p.mainPlot?.id ?? -1})), {kind, project: '/nowhere', mainPlot: 987654}]),
   levelOf: [null, -2, 0, 0.4, 1, 1.99, 2, 3, 3.5, 12, -0.5],
