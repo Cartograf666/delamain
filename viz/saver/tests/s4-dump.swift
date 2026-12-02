@@ -76,6 +76,11 @@ struct S4Dump {
                      "project": t.lot != nil ? t.project ?? NSNull() as Any : NSNull(), "district": t.lot != nil ? t.district ?? NSNull() as Any : NSNull(),
                      "building": t.lot?.building ?? NSNull() as Any,
                      "lot": t.lot.map { ["x": $0.x, "y": $0.y, "lift": $0.lift, "pad": pad($0.pad)] as [String: Any] } ?? NSNull() as Any] },
+                "hubDraw": { () -> [String: Any] in   // S6: what live.js draw() hands to hubs.set and hubHeights (HubsModule.listing)
+                    let l = HubsModule.listing(live)
+                    return ["set": l.lights.map { ["building": $0.building, "colour": $0.colour, "questions": $0.questions] as [String: Any] },
+                            "heights": l.heights.map { ["building": $0.building, "ctx": $0.ctx, "open": $0.open] as [String: Any] }]
+                }(),
                 "cabs": live.cabMap.map { ["key": $0.key, "role": $0.role, "engine": $0.engine, "model": $0.model ?? NSNull() as Any,
                                            "working": $0.working.map { $0 as Any } ?? NSNull(), "leaving": $0.leaving, "x": num($0.x), "y": num($0.y)] },
                 "heat": Dictionary(uniqueKeysWithValues: LiveState.districtIDs.map { ($0, live.model.heat($0)) }),
