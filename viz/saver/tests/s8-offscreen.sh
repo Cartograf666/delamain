@@ -87,6 +87,12 @@ flyers = [n for n in pf if pf[n]['flyers'] != mf[n]['flyers']]
 check('taxi states equal at the captures', ', '.join(flyers) or None)
 signs = [n for n in pf if [s[0] for s in pf[n]['signs']] != [s[0] for s in mf[n]['signs']]]
 check('the same hubs carry an alert sign at the captures', ', '.join(signs) or None)
+def far(A, B, tol=1.0): return len(A) != len(B) or any(len(a) != len(b) or any(abs(x - y) > tol for x, y in zip(a, b)) for a, b in zip(A, B))
+obst = [f"{n} page {[[round(v, 1) for v in o] for o in pf[n]['obstacles']]} Swift {[[round(v, 1) for v in o] for o in mf[n]['obstacles']]}"
+        for n in pf if far(pf[n]['obstacles'], mf[n]['obstacles'])]
+check('HUD label obstacles are the page DOM panels (live.js drawBackdrop) at the captures (1 CSS px)', '; '.join(obst[:2]) or None)
+place = [f"{n} page {pf[n]['signs']} Swift {mf[n]['signs']}" for n in pf if far([s[1:] for s in pf[n]['signs']], [s[1:] for s in mf[n]['signs']])]
+check('alert signs stand where the page puts them (labelPosition, 1 CSS px)', '; '.join(place[:2]) or None)
 ring = [n for n in mf if not mf[n]['ringFits'] or mf[n]['painterOverflow']]
 check('painter streams fit the ring slot, no painter overflow', ', '.join(ring) or None)
 lit = {k: n for n in mf for k, n in mf[n]['fireworkBuildings']}

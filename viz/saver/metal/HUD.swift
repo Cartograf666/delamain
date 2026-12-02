@@ -80,7 +80,8 @@ final class LiveHUD: HUDProvider {
         let n = live.counts()
         brand.string = attributed([("DELAMAIN", mono(16), Pal.magenta, 1, 16 * s * 0.38)])
         brand.bounds = CGRect(x: 0, y: 0, width: 300 * s, height: 22 * s); brand.anchorPoint = .zero; brand.position = CGPoint(x: 26 * s, y: 22 * s)
-        sub.set("\(live.online ? "● " : "○ ")\(live.machineName)   ·   \(S.count(n.stages, n.workers, n.busy))", 13 * s)
+        let subText = "\(live.online ? "● " : "○ ")\(live.machineName)   ·   \(S.count(n.stages, n.workers, n.busy))"
+        sub.set(subText, 13 * s)
         sub.anchorPoint = .zero; sub.position = CGPoint(x: 26 * s, y: (22 + 22 + 5) * s)
 
         let para = NSMutableParagraphStyle(); para.alignment = .right
@@ -97,13 +98,44 @@ final class LiveHUD: HUDProvider {
         legend.anchorPoint = CGPoint(x: 1, y: 0); legend.position = CGPoint(x: W - 26 * s, y: 48 * s)
 
         let tickH = layoutTicker()
-        let rosterH = layoutRoster(room: H - (22 + 22 + 5 + 30) * s - 22 * s - tickH - 40 * s)
-        obstacles = [CGRect(x: 26 * s, y: 22 * s, width: 160 * s, height: 22 * s),
-                     CGRect(x: 26 * s, y: 49 * s, width: sub.bounds.width, height: sub.bounds.height),
-                     CGRect(x: W - 26 * s - 300 * s, y: 22 * s, width: 300 * s, height: 46 * s),
-                     CGRect(x: 26 * s, y: (22 + 22 + 5 + 30) * s, width: 250 * s, height: rosterH),
-                     tickerBg.isHidden ? .null : tickerBg.frame].filter { !$0.isNull }.map { $0.insetBy(dx: -6, dy: -6) }
+        _ = layoutRoster(room: H - (22 + 22 + 5 + 30) * s - 22 * s - tickH - 40 * s)
+        obstacles = pageObstacles(subText: subText, tickerLines: live.ticker.count)
     }
+
+    /// live.js `drawBackdrop`: the label obstacles are the page's DOM panels (`#hud > .brand`, `#sub`, `#tr`, `#roster`,
+    /// `#ticker`; `#rtoggle` is display:none outside the phone layout), each grown by 6 CSS px. The boxes follow viz.html's CSS
+    /// (13px/1.35, the paddings and margins of each panel), not the saver's own panel layers; text widths are Menlo's, the font
+    /// Chrome resolves `ui-monospace, "SF Mono", Menlo` to (measured, metal-s8-3-REPORT), white space collapsed; `#tr`'s controls
+    /// the saver does not draw (view tabs, style select, camera buttons) keep the page's measured heights (Chrome 2026-12).
+    private func pageObstacles(subText: String, tickerLines: Int) -> [CGRect] {
+        let L: CGFloat = 1.35, W = size.width / s, H = size.height / s
+        func width(_ t: String, _ px: CGFloat, spacing: CGFloat = 0) -> CGFloat {
+            (t as NSString).size(withAttributes: [.font: Self.pageFont(px)]).width + spacing * CGFloat(t.count)
+        }
+        // #hud: left 26, top 22, as wide as its widest child (.brand, .sub, #roster 250 + its 2 px border)
+        let hudW = max(width("DELAMAIN", 16, spacing: 16 * 0.38), width(subText.replacingOccurrences(of: " +", with: " ", options: .regularExpression), 13), 252)
+        let brand = CGRect(x: 26, y: 22, width: hudW, height: 16 * L)
+        let sub = CGRect(x: 26, y: brand.maxY + 5, width: hudW, height: 13 * L)
+        // #roster: margin-top 14, padding 6 0, max-height 100vh - 250; rows: the header (11px, its hint in a smaller font),
+        // the owner (13px, padding 3), each hub (13px, margin-top 4) and its cabs (12px)
+        let hubs = live.towers.filter { $0.lot != nil }
+        let cabs = hubs.reduce(0) { n, tw in n + (live.stages.first { $0.name == tw.stage }?.workers.count ?? 0) }
+        let content = (2 + 6 + 11 * L + 2 + 11 / 1.2 * L) + (13 * L + 6) + CGFloat(hubs.count) * (13 * L + 6 + 4) + CGFloat(cabs) * (12 * L + 6)
+        let roster = CGRect(x: 26, y: sub.maxY + 14, width: 252, height: min(H - 250, content) + 12)
+        // #tr: right 26, top 22, a column with gap 8: view tabs 40.19, the style select row 26, the camera buttons 24.19, the legend
+        // ponytail: the width is the legend's (the widest row in Russian); measure the select and buttons if another language's row is wider
+        let legendW = 4 * (8 + 6 + 14) + width(Strings.current.hub + "claude" + "codex" + "owner", 13)
+        let tr = CGRect(x: W - 26 - legendW, y: 22, width: legendW, height: 40.19 + 26 + 24.19 + 13 * L + 3 * 8)
+        // #ticker: left 26, bottom 22, width min(820, 100vw - 52) + padding 12 12 + border-left 2, padding 10 10, its lines
+        let tickH = 20 + CGFloat(tickerLines) * 13 * L
+        let ticker = CGRect(x: 26, y: H - 22 - tickH, width: min(820, W - 52) + 26, height: tickH)
+        return [brand, sub, tr, roster, ticker].map { r in
+            CGRect(x: r.minX * s, y: r.minY * s, width: r.width * s, height: r.height * s).insetBy(dx: -6, dy: -6)
+        }
+    }
+
+    /// For the S8 checks: the label obstacles now in use (CSS px, the page's `labelObstacles`).
+    var labelObstacles: [CGRect] { obstacles }
 
     /// viz.html `shortModel`: claude-opus-5-5 -> opus 5.5, gpt-6.1-sol -> sol 6.1.
     static func shortModel(_ model: String, engine: String) -> String {
@@ -199,7 +231,7 @@ final class LiveHUD: HUDProvider {
         for c in candidates {
             let px = min(max(c.x, width / 2 + 8), W - width / 2 - 8), py = min(max(c.y, height + 8), H - 12)
             let rect = CGRect(x: px - width / 2, y: py - height, width: width, height: height + 5)
-            let overlap = all.filter { rect.intersects($0) }.count
+            let overlap = all.filter { rect.minX < $0.maxX && rect.maxX > $0.minX && rect.minY < $0.maxY && rect.maxY > $0.minY }.count
             let cost = CGFloat(overlap) * 1e7 + (px - x) * (px - x) + (py - y) * (py - y)
             if cost < score { score = cost; best = rect; bestOverlap = overlap }
         }
@@ -230,9 +262,12 @@ final class LiveHUD: HUDProvider {
         } else { p.leader.isHidden = true }
     }
 
+    /// The page measures its signs on the canvas in `ui-monospace, Menlo` (600 or regular): Chrome resolves that to Menlo, whose
+    /// advances are the same in both weights. The plates are sized by it, so labelPosition sees the page's widths.
     private func textWidth(_ t: String, _ size: CGFloat) -> CGFloat {
-        (t as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)]).width
+        (t as NSString).size(withAttributes: [.font: Self.pageFont(size)]).width
     }
+    private static func pageFont(_ px: CGFloat) -> NSFont { NSFont(name: "Menlo-Regular", size: px) ?? NSFont.monospacedSystemFont(ofSize: px, weight: .regular) }
 
     private func worldLabels(_ v: CameraView, now: Double) {
         let W = Double(size.width), H = Double(size.height), k = max(W / 1800, H / 780) * v.z

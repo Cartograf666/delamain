@@ -70,8 +70,11 @@ fs.writeFileSync(path.join(out, 'scene.json'), JSON.stringify(scene));
       requestAnimationFrame = cb => { raf.set(++n, cb); return n; };
       cancelAnimationFrame = id => raf.delete(id);
       window.__clock = t => { clock = t; };
-      window.__step = t => { clock = t; const q = [...raf.values()]; raf.clear(); q.forEach(cb => cb(t)); };
-      setInterval = () => 0;
+      window.__step = t => { clock = t; for (const v of timers.values()) while (v.next <= t) { v.next += v.ms; v.cb(); } const q = [...raf.values()]; raf.clear(); q.forEach(cb => cb(t)); };
+      // timers on the frame clock: renderRoster (1 s) keeps the roster, a label obstacle, as current as in a real run
+      const timers = new Map(); let tid = 0;
+      setInterval = (cb, ms) => { ms = Math.max(1, +ms || 0); timers.set(++tid, {cb, ms, next: clock + ms}); return tid; };
+      clearInterval = id => timers.delete(id);
     }, {wallStart});
     await page.goto(ORIGIN + '/?map=1&live=1&lang=ru&follow=1');
     await page.waitForFunction(() => typeof districtGrowth !== 'undefined' && districtGrowth && typeof cabs !== 'undefined' && cabs.size >= 30
@@ -98,6 +101,8 @@ fs.writeFileSync(path.join(out, 'scene.json'), JSON.stringify(scene));
           celebrations: aq.celebrations?.stats ? {...aq.celebrations.stats} : null, painter: live.gpu.painter.vertices ?? null,
           signs: [...towers.values()].filter(t => t.sign).map(t => [t.stage, t.sign.x, t.sign.top, t.sign.icon]),
           alerts: [...live.alerts.entries.values()].map(E => [E.stage, E.t0]),
+          // the HUD's label obstacles (live.js drawBackdrop: the DOM panels' rects + 6, CSS px) the hub signs are placed around
+          obstacles: (layerCity.labelObstacles || []).map(o => [o.left, o.top, o.right, o.bottom]),
           // each open hub's raised box (roof, spire tip, sign base, the facade down to the ground) plus 12 units, in device px
           hubBoxes: [...towers.values()].filter(t => t.lot?.hubBuilding != null).map(t => {
             const G = live.gpu.hubs.geometry(t.lot.hubBuilding); if (!G) return null;
@@ -111,7 +116,7 @@ fs.writeFileSync(path.join(out, 'scene.json'), JSON.stringify(scene));
       if (r && r.png) {
         const name = shots.get(f);
         fs.writeFileSync(path.join(out, `${name}.png`), Buffer.from(r.png.split(',')[1], 'base64'));
-        facts.push({name, frame: f, camera: r.camera, flyers: r.flyers, fl: r.fl, celebrations: r.celebrations, painter: r.painter, signs: r.signs, alerts: r.alerts, hubBoxes: r.hubBoxes});
+        facts.push({name, frame: f, camera: r.camera, flyers: r.flyers, fl: r.fl, celebrations: r.celebrations, painter: r.painter, signs: r.signs, alerts: r.alerts, obstacles: r.obstacles, hubBoxes: r.hubBoxes});
         console.log(`wrote ${name}.png frame ${f} camera ${JSON.stringify(r.camera)} flyers ${r.flyers.length}`);
       }
     }
