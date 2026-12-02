@@ -43,6 +43,8 @@ if [ "${1:-}" = "--restore" ]; then
 fi
 
 die() { echo "STOP: $1"; exit 1; }
+# Only the owner at a terminal runs this (review-metal-s8 F1): without one, `read` fails and the run would go on unattended.
+[ -t 0 ] || die "needs the owner at a terminal (stdin is not one): run it from Terminal yourself"
 [ -d "$bundle" ] && [ -x "$hubviz" ] || die "no build: run $viz/build.sh first"
 [ -s "$bundle/Contents/Resources/city.bin" ] && [ -s "$bundle/Contents/Resources/live/gl/live-data.json" ] || die "the build has no baked or live city: run $viz/build.sh again"
 codesign -v "$bundle" 2>/dev/null || die "the bundle's signature does not verify: run $viz/build.sh again"
@@ -54,7 +56,7 @@ echo "This will install the S8 build into $installed for about $(( show / 60 + 6
 echo "three restarts of the screen saver, then 75 s with the server stopped (the saver falls back) and the server back."
 echo "Afterwards your previous saver and settings are put back. Move the mouse once when you hear the sound."
 printf 'Press Enter to start, Ctrl-C to cancel: '
-read -r _
+read -r _ || die "no answer: nothing was changed"
 
 runs=${SAVER_RUNS:-$HOME/agent-hub/city-saver-metal/coordinator/work/runs}
 [ -d "$(dirname "$runs")" ] || runs=$viz/build/runs

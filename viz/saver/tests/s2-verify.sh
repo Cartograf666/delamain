@@ -37,6 +37,8 @@ if [ "${1:-}" = "--restore" ]; then
 fi
 
 die() { echo "STOP: $1"; exit 1; }
+# Only the owner at a terminal runs this (review-metal-s8 F1): without one, `read` fails and the run would go on unattended.
+[ -t 0 ] || die "needs the owner at a terminal (stdin is not one): run it from Terminal yourself"
 [ -d "$bundle" ] && [ -x "$hubviz" ] || die "no build: run $viz/build.sh first"
 [ -s "$bundle/Contents/Resources/city.bin" ] || die "the build has no baked city: run $viz/build.sh again"
 codesign -v "$bundle" 2>/dev/null || die "the bundle's signature does not verify: run $viz/build.sh again"
@@ -47,7 +49,7 @@ echo "This will install the S2 build into $installed for about 2 minutes,"
 echo "show the static Metal city on every screen for ${show} s, then put your previous saver and settings back."
 echo "You need to move the mouse once when you hear the sound and see the notification."
 printf 'Press Enter to start, Ctrl-C to cancel: '
-read -r _
+read -r _ || die "no answer: nothing was changed"
 
 # evidence outside /tmp, so a reboot does not take it: the stage's runs directory, else viz/build/runs
 runs=${SAVER_RUNS:-$HOME/agent-hub/city-saver-metal/coordinator/work/runs}
