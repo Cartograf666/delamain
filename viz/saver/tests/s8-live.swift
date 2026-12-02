@@ -2,7 +2,8 @@
 // wrote (fixtures, journal lines and /state updates with explicit times, the frames to capture), runs the saver's own
 // LiveCity (S4 state, S5 taxis, S6 hubs, S7 celebrations and district work, wired as Runtime does) on the same 1/60 s
 // clock, and renders each captured frame with the saver's pass graph: StaticScene.encode, the S3 painter's two streams
-// laid out in one ring slot as CityRenderer lays them (RingLayout), the work windows, the live camera.
+// laid out in one ring slot as CityRenderer lays them (RingLayout), the work windows, the live camera; LiveHUD runs offscreen
+// for the hub signs the alerts stand on (its labels are not in the GL canvas the page side captures).
 // Build: swiftc ... saver/*.swift saver/metal/*.swift saver/tests/s8-live.swift -o s8-live (see s8-offscreen.sh)
 // Usage: s8-live <resources> <viz/assets/gl> <scene.json> <out dir> [--bench N]
 //   Writes <capture>.png and facts.json (per capture: camera, taxi states, painter vertices, fireworks, district levels, hubs).
@@ -54,6 +55,11 @@ enum S8Live {
         let shots = Dictionary(uniqueKeysWithValues: captures.map { ($0.1, $0.0) })
         let frames = (raw["frames"] as! NSNumber).intValue
         let painter = Painter(), frame = SimFrame()
+        // The HUD places the hub signs, and an alert stands on its hub's sign (t.sign); viz.html sets t.sign in drawSign after
+        // the GPU frame, so drawAlerts uses the previous frame's: the saver's Renderer has the same order (advance, hud.update).
+        let hud = LiveHUD(live: live), hudRoot = CALayer()
+        hud.attach(to: hudRoot, scale: CGFloat(dpr), isPreview: false)
+        hud.layout(size: CGSize(width: viewport[0], height: viewport[1]), scale: CGFloat(dpr))
 
         let w = Int((viewport[0] * dpr).rounded()), h = Int((viewport[1] * dpr).rounded())
         guard let targets = StaticScene.makeTargets(device: device, width: w, height: h) else { throw SceneError("no render targets") }
@@ -122,10 +128,11 @@ enum S8Live {
             stepMs.append((CFAbsoluteTimeGetCurrent() - s0) * 1000)
             // viz.html draws every frame, and drawing moves the simulation (runtime.js drawBolts fires a bolt's sparks and
             // window cascade, with live.rand(), on its first drawn frame): the painter draws every frame here too.
-            if shots[f] == nil { painter.reset(); city.draw(now: perf, painter: painter) }
+            if shots[f] == nil { painter.reset(); city.draw(now: perf, painter: painter); frame.camera = live.cameraView(); hud.update(frame: frame, now: perf) }
             if tr.count == 2, f >= tr[0], f <= tr[1] { trace.append(["frame": f, "rand": live.randCalls, "fl": city.aquarium.fl.map { [$0.state, $0.x, $0.y, $0.z, $0.phase.isNaN ? 0 : $0.phase, $0.route?.duration ?? 0] as [Any] }, "celebrations": stats()]) }
             guard let name = shots[f] else { continue }
             _ = render(perf, readBack: true)
+            hud.update(frame: frame, now: perf)
             try MetalFrameIO.writePNG(read, w, h, to: out.appendingPathComponent("\(name).png"))
             let v = frame.camera
             facts.append(["name": name, "frame": f, "camera": ["z": v.z, "x": v.x, "y": v.y], "flyers": city.aquarium.fl.map { $0.state }, "fl": flyers(),
