@@ -110,6 +110,13 @@ enum S8Live {
             return (cb, cpu)
         }
 
+        /// growth.point on the first raised hub and on a building that is not raised (the control): [id, dx, dy] each.
+        func pointShift() -> [[Double]] {
+            let raised = city.hubs.heights.factors.filter { $0.value > 1 }.keys.sorted()
+            let still = city.ground.buildings.keys.sorted().first { city.hubs.heights.factors[$0] == nil }
+            return [raised.first, still].compactMap { $0 }.map { id in
+                let p = SIMD2(500.0, 400.0), q = city.ground.point(id, p); return [Double(id), q.x - p.x, q.y - p.y] }
+        }
         var facts: [[String: Any]] = [], trace: [[String: Any]] = []
         // S8_TRACE=a-b: taxi positions and firework stats at every frame a..b (as live-ref.cjs), to localise a divergence
         let tr = (ProcessInfo.processInfo.environment["S8_TRACE"] ?? "0-0").split(separator: "-").map { Int($0) ?? 0 }
@@ -139,7 +146,10 @@ enum S8Live {
                           "celebrations": stats(),
                           "soft": frame.soft.vertexCount, "sharp": frame.sharp.vertexCount, "painterOverflow": painter.overflow,
                           "ringFits": (frame.soft.vertexCount + frame.sharp.vertexCount) * 40 <= RingLayout.painterBytes,
-                          "fireworks": city.celebrations.events.map { $0.kind }, "particles": city.celebrations.stats.particles,
+                          "fireworks": city.celebrations.events.map { $0.kind },
+                          // S7 review F4: with snapshot wired a merge lights more than its main tower; point moves a raised building
+                          "fireworkBuildings": city.celebrations.events.map { [$0.kind, $0.buildings.count] as [Any] },
+                          "pointShift": pointShift(), "particles": city.celebrations.stats.particles,
                           "workInstances": frame.workInstances.count / 7, "litWindows": city.work.litWindows,
                           "hubs": city.hubs.heights.factors.map { "\($0.key):\($0.value)" }.sorted(),
                           "alerts": live.alerts.count, "alertOrder": live.book.ordered.map { [$0.stage, $0.t0] as [Any] },
