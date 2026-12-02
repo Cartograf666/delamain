@@ -119,7 +119,8 @@ enum S8Live {
             _ = render(perf, readBack: true)
             try MetalFrameIO.writePNG(read, w, h, to: out.appendingPathComponent("\(name).png"))
             let v = frame.camera
-            facts.append(["name": name, "frame": f, "camera": ["z": v.z, "x": v.x, "y": v.y], "flyers": city.aquarium.fl.map { $0.state },
+            facts.append(["name": name, "frame": f, "camera": ["z": v.z, "x": v.x, "y": v.y], "flyers": city.aquarium.fl.map { $0.state }, "fl": city.aquarium.fl.map { [$0.state, ($0.x * 100).rounded() / 100, ($0.y * 100).rounded() / 100, ($0.z * 100).rounded() / 100] as [Any] },
+                          "celebrations": ["queued": city.celebrations.stats.queued, "started": city.celebrations.stats.started, "skipped": city.celebrations.stats.skipped],
                           "soft": frame.soft.vertexCount, "sharp": frame.sharp.vertexCount, "painterOverflow": painter.overflow,
                           "ringFits": (frame.soft.vertexCount + frame.sharp.vertexCount) * 40 <= RingLayout.painterBytes,
                           "fireworks": city.celebrations.events.map { $0.kind }, "particles": city.celebrations.stats.particles,

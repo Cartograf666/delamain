@@ -75,7 +75,7 @@ fs.writeFileSync(path.join(out, 'scene.json'), JSON.stringify(scene));
     }, {wallStart});
     await page.goto(ORIGIN + '/?map=1&live=1&lang=ru&follow=1');
     await page.waitForFunction(() => typeof districtGrowth !== 'undefined' && districtGrowth && typeof cabs !== 'undefined' && cabs.size >= 30
-      && document.getElementById('gpu-city'), null, {timeout: 120000});
+      && document.getElementById('gpu-city'), null, {timeout: 120000, polling: 250});   // the default polling is rAF, stubbed here
     const byFrame = new Map();
     for (const e of events) { if (!byFrame.has(e.frame)) byFrame.set(e.frame, []); byFrame.get(e.frame).push(e); }
     const shots = new Map(captures.map(c => [c.frame, c.name]));
@@ -89,12 +89,13 @@ fs.writeFileSync(path.join(out, 'scene.json'), JSON.stringify(scene));
         if (!shot) return null;
         const live = layerCity.live, aq = live.aq;
         return {png: document.getElementById('gpu-city').toDataURL('image/png'), camera: live.cameraView(),
-          flyers: aq.fl.map(q => q.state), painter: live.gpu.painter.vertices ?? null};
+          flyers: aq.fl.map(q => q.state), fl: aq.fl.map(q => [q.state, +q.x.toFixed(2), +q.y.toFixed(2), +q.z.toFixed(2)]),
+          celebrations: aq.celebrations?.stats ? {...aq.celebrations.stats} : null, painter: live.gpu.painter.vertices ?? null};
       }, {f, list: byFrame.get(f) || [], shot: shots.has(f), src: ORIGIN});
       if (r) {
         const name = shots.get(f);
         fs.writeFileSync(path.join(out, `${name}.png`), Buffer.from(r.png.split(',')[1], 'base64'));
-        facts.push({name, frame: f, camera: r.camera, flyers: r.flyers, painter: r.painter});
+        facts.push({name, frame: f, camera: r.camera, flyers: r.flyers, fl: r.fl, celebrations: r.celebrations, painter: r.painter});
         console.log(`wrote ${name}.png frame ${f} camera ${JSON.stringify(r.camera)} flyers ${r.flyers.length}`);
       }
     }
