@@ -231,7 +231,10 @@ final class LiveState: LiveWorld {
     let config: LiveConfig
     let camera: LiveCamera
     let language: String
-    let reduceMotion: Bool
+    /// The page's `still()` reads `matchMedia('(prefers-reduced-motion: reduce)')` on every call: read live, not fixed at init.
+    /// S8 merge: the saver sets it to `{ NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }` (as Renderer reads it).
+    var reducedMotion: () -> Bool
+    var reduceMotion: Bool { reducedMotion() }
     var replaying: Bool { false }   // the saver shows the live city; replay is the page's `?replay` only
     /// `Date.now()` and `performance.now()`: the tests drive both.
     var wall: () -> Double = { Date().timeIntervalSince1970 * 1000 }
@@ -248,6 +251,8 @@ final class LiveState: LiveWorld {
     private(set) var towers: [LiveTower] = []        // insertion order, as the page's Map
     private(set) var cabMap: [LiveCabEntity] = []
     private(set) var cityData: CityData?
+    /// Bumped by every `applyCity`: the page compares the `/city` object (`old.city === city`), the port this version.
+    private(set) var cityVersion = 0
     private(set) var cityProjects: [LiveProject] = []
     private var cityStages: [String: [LiveProject]] = [:]
     private(set) var liveCelebrations: [LiveCelebration] = []
@@ -273,7 +278,7 @@ final class LiveState: LiveWorld {
     var overflow = 0
 
     init(src: String, data: LiveStatic, config: LiveConfig = LiveConfig(), language: String = "ru", reduceMotion: Bool = false) {
-        self.src = src; self.data = data; self.config = config; self.language = language; self.reduceMotion = reduceMotion
+        self.src = src; self.data = data; self.config = config; self.language = language; self.reducedMotion = { reduceMotion }
         machineName = src
         camera = LiveCamera(scale: data.scale, ox: data.ox, oy: data.oy)
         model = CityHeat(ids: Self.districtIDs, config: config)
@@ -319,6 +324,7 @@ final class LiveState: LiveWorld {
     // ---- /city: viz.html loadCity -------------------------------------------------------------------------------------------
     func applyCity(_ city: CityData) {
         cityData = city
+        cityVersion += 1
         cityProjects = (city.projects ?? []).map(Self.project)
         cityStages = [:]
         var order: [String] = []

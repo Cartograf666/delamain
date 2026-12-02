@@ -9,7 +9,11 @@
 //      district work (S7) are stubs. Compared every step: live.rand() calls, overflow, queue, each taxi's state, cargo,
 //      position (1e-6) and slot; every 30th step the painter call stream (name + arguments, 1e-4) and traffic[308];
 //      landing moments (±1 step). The first divergence is printed.
-// Usage: node viz/saver/tests/s5-sim-parity.mjs [--bin <s5-dump>] [--perturb plan|arrival|line|sign] [--keep]
+//      Review round 1: owned landing slots (patrol) on two territories, a closed and a dim project, a /city refresh at
+//      step 3600 (one more project closed, one dimmed), streams at steps 0 and 7 mod 30.
+//   --reduce runs the scenario alone with reduced motion: matchMedia('(prefers-reduced-motion: reduce)') matches on the
+//      JS side, LiveState reduceMotion is true on the Swift side.
+// Usage: node viz/saver/tests/s5-sim-parity.mjs [--bin <s5-dump>] [--perturb plan|arrival|line|sign] [--reduce] [--keep]
 // Exit 0 when every check passes. A perturbation changes one input on the Swift side and must make a check fail;
 // s5-offscreen.sh also builds mutated copies of the port (--bin) that must fail.
 import { execFileSync } from 'node:child_process';
@@ -26,7 +30,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const viz = path.resolve(here, '../..');
 const args = process.argv.slice(2);
 const opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
-const perturb = opt('--perturb') || '';
+const perturb = opt('--perturb') || '', reduce = args.includes('--reduce');
 const read = p => fs.readFileSync(path.join(viz, p), 'utf8');
 const json = p => JSON.parse(read(p));
 const gl = path.join(viz, 'assets/gl');
@@ -49,6 +53,7 @@ const simPath = path.join(tmp, 'sim.json');
 let failures = 0;
 const results = [];
 function check(name, firstDiff) {
+  if (reduce) name = 'reduced motion: ' + name;
   results.push(name);
   if (firstDiff) { failures++; console.log(`FAIL ${name}: ${firstDiff}`); } else console.log(`PASS ${name}`);
 }
@@ -105,7 +110,7 @@ function grab(src, name, method = false) {
   throw Error(`declaration ${name} has no end`);
 }
 const mulberry = new Function(`${grab(page, 'mulberry')}; return mulberry;`)();
-{
+if (!reduce) {
   const r = mulberry(5005), U = (a, b) => a + r() * (b - a), I = n => r() * n | 0, pick = L => L[I(L.length)];
   const pads = S.pads.map(p => [p[5][0], p[5][1]]), n = 200;
   const flight = api.flight;
@@ -182,6 +187,20 @@ const fixture = n => json(`saver/tests/fixtures/${n}`);
 const scenario = fixture('scenario.json');
 const cityData = fixture('city.json');
 cityData.projects.push(...scenario.cityPatch.projects);
+// Review round 1 (hand-written, the recorded files stay as they are): two territories own the plots under riviera landing
+// pads (fixture-1: pads 36, 31, 35 and a reserved 30; fixture-4: pads 34, 37, 32), so their working cabs patrol; one
+// project closed (no territory, no hub lot), one dim (light .1: silent, slower turnaround). At CITY_FRAME a new /city
+// object closes one more project (its stage closed by patch-2, its cabs still in town) and dims a patrolling territory:
+// both sides must rebuild. The page throws (ensureCab, worldOf: st.hub.lot is null) when /state or a journal line reaches
+// a stage whose hub lost its lot to a closed project, so the closed projects are those no later line or worker reaches:
+// backlog-alpha (its stage's hub stands on backlog-beta's plot; alpha- lines get no territory) and fixture-5's.
+const proj = (c, id) => c.projects.find(p => p.id === id);
+const own = (c, owner, ids, reserved = false) => { for (const o of c.plotOwners) if (ids.includes(o.id)) Object.assign(o, { owner, reserved }); };
+own(cityData, '/fixture/claude-agent-hub', [351, 408, 1925]); own(cityData, '/fixture/claude-agent-hub', [403], true);
+own(cityData, '/fixture/raft-ceo-workspace', [1817, 1830, 2036]);
+proj(cityData, '/fixture/backlog-alpha').closed = true; proj(cityData, '/fixture/dolya').light = .1;
+const cityLater = structuredClone(cityData), CITY_FRAME = 3600;
+proj(cityLater, '/fixture/claude-agent-hub').light = .1; proj(cityLater, '/fixture/personal-fin-assistant').closed = true;
 const SRC = 'http://fixture';
 
 /** The painter's call stream: the name and the arguments, styles as numbers (rgba 0..255 and alpha; gradients with stops). */
@@ -234,11 +253,11 @@ const element = () => ({ style: {}, classList: { toggle() {}, add() {}, remove()
 const liveData = json('assets/gl/live-data.json');
 function makeContext(responses) {
   const sandbox = {
-    console, URLSearchParams, structuredClone, __shared: shared, __gpu: gpu,
+    console, URLSearchParams, structuredClone, __shared: shared, __gpu: gpu, __setCity: c => { responses[`${SRC}/city`] = c; },
     document: { getElementById: element, createElement: element, querySelector: element, documentElement: { lang: '', style: { setProperty() {} } }, head: element() },
     location: { search: '?map=1&live=1&lang=ru&follow=1', origin: SRC },
     navigator: { languages: ['ru'], language: 'ru' }, localStorage: { getItem: () => null, setItem() {} },
-    matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {}, dispatchEvent() {}, CustomEvent: class {},
+    matchMedia: q => ({ matches: reduce && /prefers-reduced-motion:\s*reduce/.test(q), addEventListener() {} }), addEventListener() {}, dispatchEvent() {}, CustomEvent: class {},
     Image: class { decode() { return Promise.resolve(); } }, Path2D: class { moveTo() {} lineTo() {} closePath() {} },
     setInterval() {}, setTimeout() {}, requestAnimationFrame() {}, performance: { now: () => shared.perf },
     fetch: async url => {
@@ -269,25 +288,27 @@ async function __run(I,painter){
   const aq=live.aq,LP=aq.LP,ids=new Map(),id=f=>{if(!ids.has(f))ids.set(f,ids.size);return ids.get(f);};
   const N=v=>Number.isNaN(v)?'NaN':v===Infinity?'Inf':v===-Infinity?'-Inf':v;
   const slot=s=>!s?null:s.par&&LP.indexOf(s.par)>=0?[LP.indexOf(s.par),s.part==='all'?-1:s.part]:'other';
-  const out={frames:[],streams:[],LP:LP.length,base:Array.from(live.baseState)};
+  const terrs=()=>machines.get(src).cityData.projects.map(p=>aq.territory(src,p)).filter(Boolean);
+  const out={frames:[],streams:[],LP:LP.length,base:Array.from(live.baseState),slots:terrs().map(T=>T.slots.length),ownSlots:terrs().flatMap(T=>T.slots.map(P=>[N(P.p[0]),N(P.p[1])]))};
   const dt=1/60;
   for(let f=0;f<I.frames;f++){
     __shared.perf=f*1000/60;__shared.wall=I.wallStart+__shared.perf;
     for(const e of I.events)if(e.frame===f){
       if(e.line)live.event(src,e.line,false);
       else if(e.state)applyState(src,e.state);
+      else if(e.city){__setCity(e.city);await loadCity(src);}
       else if(e.cascade)live.cascade(e.cascade[0],__shared.perf,e.cascade[1],e.cascade[2],e.cascade[3],e.cascade[4]);
       else if(e.camera){if(e.camera.z!=null)cam.z=e.camera.z;cam.x+=e.camera.dx||0;cam.y+=e.camera.dy||0;clampCam();}}
     moveCamera(__shared.perf,dt);live.step(__shared.perf,dt);for(const m of machines.values())sweepLanded(m);
     // the hub signs (S4's HUD sets t.sign): the same synthetic rule on both sides, every other placed hub
     const v=live.cameraView(),px=Math.max(W/1800,H/780)*v.z;
     [...towers.values()].forEach((t,i)=>{t.sign=t.lot&&i%2===0?{x:(t.lot.pad.p[0]-v.x)*px,top:(t.lot.pad.p[1]-40-v.y)*px,icon:40+4*(i%3)}:null;});
-    const checkFrame=f%I.checkEvery===0;painter.log=checkFrame?[]:null;
+    const checkFrame=I.checkOffsets.includes(f%I.checkEvery);painter.log=checkFrame?[]:null;
     aq.draw(__shared.perf);
     out.frames.push({rand:rc,overflow:live.overflow,queue:aq.queue.length,fl:aq.fl.map(q=>[id(q),q.state,N(q.x),N(q.y),N(q.z),q.cargo,slot(q.slot)])});
     if(checkFrame)out.streams.push({frame:f,calls:painter.log,traffic:Array.from(__gpu.roadTraffic,N)});
   }
-  painter.log=null;return out;}
+  out.slotsEnd=terrs().map(T=>T.slots.length);painter.log=null;return out;}
 `;
 const code = [VIZ.map(n => grab(page, n)).join('\n'), read('assets/live/model.js'), read('assets/live/alerts.js'), read('assets/live/render.js'),
   read('assets/live/aquarium.js'), read('assets/gl/live.js'), read('assets/gl/runtime.js'), glue].join('\n;\n');
@@ -324,7 +345,7 @@ function events() {
     if (to) line.to = to;
     lines.push({ frame, line });
   }
-  return [...base, ...lines].sort((a, b) => a.frame - b.frame);
+  return [...base, ...lines, { frame: CITY_FRAME, city: cityLater }].sort((a, b) => a.frame - b.frame);
 }
 function resolveScenario(wallStart) {
   let state = fixture('state.json');
@@ -336,7 +357,7 @@ function resolveScenario(wallStart) {
   const history = fixture('history.json');
   for (const h of scenario.historyPatch?.lines || [])
     history.lines.push({ ...h.line, at: h.at ?? new Date(wallStart - h.agoSeconds * 1000).toISOString() });
-  return { src: SRC, viewport: scenario.viewport, wallStart, frames: FRAMES, checkEvery: 30,
+  return { src: SRC, viewport: scenario.viewport, wallStart, frames: FRAMES, checkEvery: 30, checkOffsets: [0, 7],
     config: json('assets/live/config.json'), state0: fixture('state.json'), city: cityData, history, events: evs,
     mapData: json('assets/map/city.json'), pack: json('assets/map/pack.json') };
 }
@@ -354,7 +375,7 @@ function resolveScenario(wallStart) {
     `max queue ${Math.max(...js.frames.map(f => f.queue))}, overflow ${js.frames.at(-1).overflow}, max taxis ${Math.max(...js.frames.map(f => f.fl.length))}, ` +
     `max flying ${Math.max(...js.frames.map(f => f.fl.filter(q => q[1] !== 'park').length))}`);
 
-  const swiftInput = { ...input, baseState: js.base, gl, sim: simPath };
+  const swiftInput = { ...input, baseState: js.base, gl, sim: simPath, reduceMotion: reduce };
   delete swiftInput.mapData; delete swiftInput.pack; delete swiftInput.config;
   const t1 = Date.now();
   const sw = run('sim', swiftInput);
@@ -399,14 +420,20 @@ function resolveScenario(wallStart) {
     }
     return null;
   };
-  check('painter call streams every 30th step: names and arguments (1e-4)', streamDiff('calls', 1e-4));
-  check('road traffic[308] every 30th step (1e-9)', streamDiff('traffic', 1e-9));
+  check('painter call streams at steps 0 and 7 mod 30: names and arguments (1e-4)', streamDiff('calls', 1e-4));
+  check('road traffic[308] at steps 0 and 7 mod 30 (1e-9)', streamDiff('traffic', 1e-9));
   // coverage: what the scenario must keep exercising for the checks above to mean something
   const kinds = new Set(js.landings.map(l => l[0])), calls = new Set(js.streams.flatMap(s => s.calls.map(c => c[0])));
   check('coverage: 30 workers and 60 journal lines; landings of every kind (delivery, return, patrol)',
     workers === 30 && nLines === LINES && ['delivery', 'return', 'patrol'].every(k => kinds.has(k)) ? null : `${workers} workers, ${nLines} lines, kinds ${[...kinds]}`);
-  check('coverage: checked streams draw cars, pads, rings, snakes, beams (uplight), landings, alerts, taxis (drawImage, outline, trail)',
+  check('coverage: checked streams draw cars, pads, rings, snakes, beams (uplight), landings, taxis (drawImage, outline, trail)',
     ['trail', 'arc', 'uplight', 'drawImage', 'outline', 'linear', 'radial', 'fillRect'].every(k => calls.has(k)) ? null : `calls seen: ${[...calls].join(' ')}`);
+  // drawAlerts' ring around the glyph: ellipse(0, 1, 25, 8, 0, a, a + 4.5) in the alert's own transform
+  const alerts = js.streams.filter(s => s.calls.some(c => c[0] === 'ellipse' && c[1] === 0 && c[2] === 1 && c[3] === 25 && c[4] === 8)).length;
+  check(`coverage: alerts on the hub signs drawn in ${alerts} of ${js.streams.length} checked streams`, alerts >= 10 ? null : `${alerts} streams with an alert`);
+  const ownSlot = new Set(js.ownSlots.map(String)), patrols = js.landings.filter(l => l[0] === 'patrol' && ownSlot.has(String([l[2], l[3]]))).length;
+  check(`coverage: territories with owned slots ${JSON.stringify(js.slots)} -> after the /city refresh ${JSON.stringify(js.slotsEnd)}; ${patrols} patrol landings on owned slots`,
+    js.slots.filter(n => n >= 2).length >= 2 && patrols > 0 ? null : 'fewer than two territories with 2 or more owned slots, or no patrol landing on one');
   check('coverage: the V8 sort model held (no random-comparator sort of 64 or more elements)', sw.longRandomSorts === 0 ? null : `${sw.longRandomSorts} long sorts`);
 }
 
@@ -419,5 +446,6 @@ for (const file of ['Aquarium.swift', 'Flight.swift', 'Lighting.swift']) {
   }
 }
 if (!args.includes('--keep')) fs.rmSync(tmp, { recursive: true, force: true }); else console.log('kept: ' + tmp);
-console.log(failures ? `S5 PARITY: ${failures} FAILED${perturb ? ` (perturb=${perturb})` : ''}` : `S5 PARITY: ALL ${results.length} PASS`);
+const mode = reduce ? ' (reduced motion)' : '';
+console.log(failures ? `S5 PARITY${mode}: ${failures} FAILED${perturb ? ` (perturb=${perturb})` : ''}` : `S5 PARITY${mode}: ALL ${results.length} PASS`);
 process.exit(failures ? 1 : 0);

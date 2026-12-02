@@ -174,14 +174,14 @@ struct S5Dump {
         let sim = try JSONDecoder().decode(SimData.self, from: Data(contentsOf: URL(fileURLWithPath: raw["sim"] as! String)))
         let clock = Clock()
         clock.wall = d(raw["wallStart"])
-        let live = LiveState(src: raw["src"] as! String, data: data)
+        let live = LiveState(src: raw["src"] as! String, data: data, reduceMotion: (raw["reduceMotion"] as? Bool) ?? false)
         live.wall = { clock.wall }
         live.perf = { clock.perf }
         var aq: Aquarium!
         try live.prepare(baseState: base, width: viewport[0], height: viewport[1], aquarium: { aq = Aquarium(live: live, sim: sim) })
         live.dispatcher = aq
+        aq.recordLandings = true
         live.applyCity(try decode(raw["city"]!) as CityData)
-        aq.cityChanged()
         live.applyState(try decode(raw["state0"]!) as State)
         live.initialize(history: (try decode(raw["history"]!) as History).lines ?? [])
 
@@ -195,6 +195,7 @@ struct S5Dump {
             return "other"
         }
         let total = (raw["frames"] as! NSNumber).intValue, every = (raw["checkEvery"] as! NSNumber).intValue
+        let offsets = Set((raw["checkOffsets"] as? [NSNumber])?.map { $0.intValue } ?? [0])
         let wallStart = clock.wall, dt = 1.0 / 60
         var frames: [Any] = [], streams: [Any] = []
         for f in 0..<total {
@@ -202,6 +203,7 @@ struct S5Dump {
             for e in events where frameOf(e) == f {
                 if let l = e["line"] { live.event(try decode(l) as Event) }
                 else if let s = e["state"] { live.applyState(try decode(s) as State) }
+                else if let c = e["city"] { live.applyCity(try decode(c) as CityData) }   // a new /city mid-run
                 else if let c = e["cascade"] as? [NSNumber] {
                     live.cascade(district: c[0].intValue, now: clock.perf, x: c[1].doubleValue, y: c[2].doubleValue, radius: c[3].doubleValue, count: c[4].intValue)
                 } else if let c = e["camera"] as? [String: Any] {
@@ -220,7 +222,7 @@ struct S5Dump {
                 guard let lot = t.lot, i % 2 == 0 else { t.sign = nil; continue }
                 t.sign = ((lot.pad.p.x - v.x) * px, (lot.pad.p.y - 40 - v.y) * px, 40 + 4 * Double(i % 3) + (perturb == "sign" ? 1 : 0))
             }
-            let check = f % every == 0
+            let check = offsets.contains(f % every)
             painter.log = check ? [] : nil
             aq.draw(now: clock.perf, painter: painter)
             frames.append(["rand": live.randCalls, "overflow": live.overflow, "queue": aq.queue.count,

@@ -147,7 +147,8 @@ final class Aquarium: SimModule, LineDispatcher {
     let names: [String], tint: [SIMD3<Double>], N: Int, W: Double, H: Double
     /// main.js `hubLifts` (S6): building id -> roof rise in scene units. S6 merge: S6's hub heights feed this.
     var hubLifts: () -> [(id: Int, dz: Double)] = { [] }
-    /// Landing calls in order (kind, time, pad roof): the parity's landing moments.
+    /// Landing calls in order (kind, time, pad roof): the parity's landing moments, recorded only when a test sets `recordLandings`.
+    var recordLandings = false
     private(set) var landingLog: [(kind: String, t: Double, x: Double, y: Double)] = []
     /// How many random-comparator sorts had 64 or more elements (V8 would merge runs there; see v8Sort).
     private(set) var longRandomSorts = 0
@@ -176,7 +177,6 @@ final class Aquarium: SimModule, LineDispatcher {
     private var RD: [Road] = [], ends: [String: [(Int, Int)]] = [:], cars: [Car] = []
     private var RF: [Roof] = [], RB: [String: [Roof]] = [:], bolts: [Bolt] = []
     private var terr: [String: AqTerritory] = [:], hot: [String: [(g: SIMD2<Double>, t: Double)]] = [:]
-    private var cityGeneration = 0
     private var synthetic: [String: AqPad] = [:]
     private var cabFlyer: [String: AqFlyer] = [:]
     /// Keeps its pad alive, as the page's Map does: a freed pad's address must not match a new pad.
@@ -261,9 +261,6 @@ final class Aquarium: SimModule, LineDispatcher {
         for r in RF { RB[Self.rk(r.x, r.y), default: []].append(r) }
     }
 
-    /// The city (/city) was applied again: territories are rebuilt on their next use, as the page's `old.city === city` fails.
-    func cityChanged() { cityGeneration += 1 }
-
     // ---- small helpers of the page ---------------------------------------------------------------------------------------
     private func rnd(_ a: Double, _ b: Double) -> Double { a + live.rand() * (b - a) }
     private var still: Bool { live.reduceMotion }
@@ -338,13 +335,13 @@ final class Aquarium: SimModule, LineDispatcher {
     func territory(_ src: String?, _ p: LiveProject?) -> AqTerritory? {
         guard let src, src == live.src, let city = live.cityData, let p, !p.closed, let plot = p.mainPlot else { return nil }
         let id = src + "\n" + p.id
-        if let old = terr[id], old.generation == cityGeneration { return old }
+        if let old = terr[id], old.generation == live.cityVersion { return old }
         guard let g = plotGround[plot.id] else { return nil }
         let own = Set((city.plotOwners ?? []).filter { $0.owner == p.id && $0.reserved != true }.compactMap { $0.id })
         let slots = LP.filter { plotOf($0).map(own.contains) ?? false }
         // A territory without a landing slot parks at the slots nearest its main tower and does not patrol.
         let main = AqPad(kind: .main, p: g, g: g, d: max(0, names.firstIndex(of: (p.zone.isEmpty ? "core" : p.zone).uppercased()) ?? -1))
-        let T = AqTerritory(id: id, src: src, p: p, slots: slots, home: slots.isEmpty ? Array(byNear(LP, g).prefix(3)) : slots, main: main, generation: cityGeneration)
+        let T = AqTerritory(id: id, src: src, p: p, slots: slots, home: slots.isEmpty ? Array(byNear(LP, g).prefix(3)) : slots, main: main, generation: live.cityVersion)
         terr[id] = T
         return T
     }
@@ -790,7 +787,7 @@ final class Aquarium: SimModule, LineDispatcher {
         let col = Self.hexRgb(f.T?.p.colour) ?? tint[f.cargo != 0 ? (f.home ?? f.d) : f.d]
         let e = LandingFX(x: x, y: y, depth: (p.depth ?? roofDepth(x, y)) - 0.000004, col: col, t: now, scale: s, kind: kind, calm: calm, sp: sp,
                           crate: kind == "delivery" && !calm ? crateColour(f) : nil)
-        landingLog.append((kind, now, x, y))
+        if recordLandings { landingLog.append((kind, now, x, y)) }
         landings = Landing.admit(landings, e, now)
     }
     // A soft isometric light pool as one quad (radial falloff in the shader), cheap enough for every spark.
@@ -981,6 +978,17 @@ final class Aquarium: SimModule, LineDispatcher {
     }
 
     // ---- the frame ---------------------------------------------------------------------------------------------------------
+    /// runtime.js `(/claude/i.test(engine) ? 3 : 0) + modelTier(model)`, cached by the strings: the regexes run once per
+    /// engine/model pair, not per cab per frame. ponytail: unbounded, but a hub has a handful of engine/model pairs.
+    private var kinds: [String: Int] = [:]
+    private func cabKind(engine: String, model: String) -> Int {
+        let key = engine + "\u{0}" + model
+        if let k = kinds[key] { return k }
+        let tierRe = { (p: String) in model.range(of: p, options: [.regularExpression, .caseInsensitive]) != nil }
+        let k = (engine.range(of: "claude", options: .caseInsensitive) != nil ? 3 : 0) + (tierRe("haiku|mini|flash|lite|fast") ? 0 : tierRe("astra|opus|fable|pro\\b") ? 2 : 1)
+        kinds[key] = k
+        return k
+    }
     func update(now: Double, dt: Double) {
         for i in 0..<N { heat[i] = live.model.heat(names[i].lowercased()) }
         var seen = Set<String>()
@@ -988,8 +996,7 @@ final class Aquarium: SimModule, LineDispatcher {
             seen.insert(c.key)
             let home = stageNamed(c.stage)?.hub?.district
             let d = max(0, names.firstIndex(of: (home?.isEmpty == false ? home! : "core").uppercased()) ?? -1)
-            let m = c.model ?? "", tierRe = { (p: String) in m.range(of: p, options: [.regularExpression, .caseInsensitive]) != nil }
-            let kind = (c.engine.range(of: "claude", options: .caseInsensitive) != nil ? 3 : 0) + (tierRe("haiku|mini|flash|lite|fast") ? 0 : tierRe("astra|opus|fable|pro\\b") ? 2 : 1)
+            let kind = cabKind(engine: c.engine, model: c.model ?? "")
             let T = territory(c.machine, c.machine == live.src ? live.project(machine: c.machine, stage: c.stage, tag: "") : nil)
             var f = fl.first { $0.key == c.key }
             if f == nil {
