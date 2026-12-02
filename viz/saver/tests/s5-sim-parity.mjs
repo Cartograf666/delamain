@@ -28,6 +28,7 @@ import { ensureVmModules, loadCity } from '../metal/stub-webgl.mjs';
 // The page runs in Chrome, whose sort (V8 array-sort.tq as of Chrome 158) takes fewer than 16 elements through a binary
 // insertion from the second element, without Node's natural-run pass; from 16 to 63 both agree (S8 sort check). A random
 // comparator (bolts) makes the difference visible in live.rand(), so the page's vm and the sort check sort short arrays so.
+// Chrome itself is checked against the saver's v8Sort by s8-sort-check (s8-offscreen.sh), not here: this suite runs Node only.
 function chromeShortSort(a, compare) {
   for (let start = 1; start < a.length; start++) {
     const pivot = a[start]; let left = 0, right = start;

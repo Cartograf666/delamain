@@ -54,6 +54,14 @@ swiftc -O -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos13"
   saver/*.swift saver/metal/*.swift saver/tests/s8-runtime.swift -o "$tmp/s8-runtime" > "$tmp/s8-runtime-build.log" 2>&1 \
   && "$tmp/s8-runtime" "$res" saver/tests/fixtures > "$tmp/s8-runtime.log" 2>&1 && pass "s8-runtime: $(tail -1 "$tmp/s8-runtime.log")" \
   || { fail "s8-runtime: see $tmp/s8-runtime.log"; grep "^FAIL" "$tmp/s8-runtime.log"; tail -5 "$tmp/s8-runtime-build.log"; }
+# the saver's v8Sort against Chrome's own sort (S5's suite compares with Node and an emulation of Chrome's short sort)
+swiftc -O -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos13" -module-name DelamainLive \
+  -framework ScreenSaver -framework QuartzCore -framework AppKit -framework CoreImage -framework IOKit -framework Metal \
+  saver/*.swift saver/metal/*.swift saver/tests/s8-sort-check.swift -o "$tmp/s8-sort-check" > "$tmp/s8-sort-build.log" 2>&1 \
+  && "$tmp/s8-sort-check" > "$tmp/sort-swift.txt" && node saver/tests/s8-sort-check.cjs "$tmp/sort-chrome.txt" > "$tmp/sort-chrome.log" 2>&1 \
+  && n=$(wc -l < "$tmp/sort-swift.txt" | tr -d ' ') && [ "$n" -gt 3000 ] && cmp -s "$tmp/sort-swift.txt" "$tmp/sort-chrome.txt" \
+  && pass "v8Sort sorts as Chrome's Array.prototype.sort (random comparator, n 2-80 x 40 seeds: $n orders and call counts)" \
+  || { fail "v8Sort vs Chrome: see $tmp/sort-swift.txt, $tmp/sort-chrome.txt"; diff "$tmp/sort-swift.txt" "$tmp/sort-chrome.txt" | head -3; tail -3 "$tmp/s8-sort-build.log" "$tmp/sort-chrome.log"; }
 frames=1270   # live-ref.cjs: the last capture
 if S8_TRACE=1-$frames node saver/tests/live-ref.cjs "$tmp/ref" > "$tmp/live-ref.log" 2>&1; then pass "live-ref.cjs (the live page in Chrome)"
 else fail "live-ref.cjs: see $tmp/live-ref.log"; tail -5 "$tmp/live-ref.log"; fi
