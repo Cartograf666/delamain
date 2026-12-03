@@ -340,9 +340,15 @@ def _read(fd, until, deadline) -> str:
     return ANSI.sub(b" ", buf).decode("utf-8", "replace")
 
 
+def _flat(text: str) -> str:
+    """The panel's text with every run of horizontal whitespace as one space."""
+    return re.sub(r"[ \t]+", " ", text)
+
+
 def _panel_complete(text: str) -> bool:
     """The panel is drawn once the footnote below the quota groups is there."""
-    return "GEMINI MODELS" in text and "Within each group" in text.split("GEMINI MODELS")[-1]
+    flat = _flat(text)
+    return "GEMINI MODELS" in flat and "Within each group" in flat.split("GEMINI MODELS")[-1]
 
 
 def probe(binary: str, timeout: float) -> str:
@@ -423,7 +429,7 @@ def _windows(section: str) -> dict:
 
 def parse(text: str) -> dict:
     """The percent left in each window of the /usage panel (None: not shown), as `limits --json` prints them."""
-    flat = re.sub(r"[ \t]+", " ", text)
+    flat = _flat(text)
 
     def section(name: str, following: str) -> str:
         found = re.search(name + r"(.*?)(?:" + following + r"|$)", flat, re.S)

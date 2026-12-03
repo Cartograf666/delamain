@@ -26,11 +26,13 @@ wait. The model is `--model`, else the setting `AGENT_HUB_AGY_REVIEW_MODEL`, els
 5. **The hub verifies every finding against the code** before it goes to the author: a review is a colleague's opinion.
 
 **Cost and quota.** Measured with Gemini 4 Argon, October 2026 (agy no longer offers it as a model of its own): one
-review of a real change cost 6–13 % of the Google AI Pro weekly Argon quota and took 6–12 minutes; the current default
-has no measured figure yet. A review draws on the weekly quota of its model's group (`agy-review limits` shows what is
-left; `--min-left PCT` or `AGENT_HUB_AGY_REVIEW_MIN_LEFT` moves the floor of 20 %). The config entry marks the reviewer
-`"second": true`, so the hub asks for it only when a miss would be costly. In a trial on two real merge requests
-(October 2026) Argon and Codex found about as many real defects, and different ones.
+review of a real change cost 6–13 % of the Google AI Pro weekly Argon quota and took 6–12 minutes. The current default,
+`gemini-4-neon-high` (measured 2026-12-01, two reviews, one run each): 1.7–2.4 % of the Gemini weekly quota and 7–8 % of
+the 5-hour window per review, 7–8.5 minutes; Neon, Carbon and Hydrogen share that group. A review draws on the weekly
+quota of its model's group (`agy-review limits` shows what is left; `--min-left PCT` or `AGENT_HUB_AGY_REVIEW_MIN_LEFT`
+moves the floor of 20 %). The config entry marks the reviewer `"second": true`, so the hub asks for it only when a miss
+would be costly. In a trial on two real merge requests (October 2026) Argon and Codex found about as many real defects,
+and different ones.
 
 **Read-only, in three lines.** The review runs under its own HOME (`<hub home>/agy-review-home`) with a `settings.json` the
 tool rewrites on every run: only commands that cannot start another program are allowed (`git diff/log/show`, `grep`, `cat`,

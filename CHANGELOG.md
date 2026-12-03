@@ -23,7 +23,8 @@
     `limits --json --max-age` returns a fresh cache as it is.
   - `agy models` ids of any length are read; the 64-character limit applies only to the id you pass.
   - A `check` that the hub kills at its timeout takes `agy models` with it, because agy stays in the caller's process
-    group. On its own timeout, or on a `SIGTERM` sent to it alone, `agy-review` kills `agy models` and what it started.
+    group. On a `SIGTERM` sent to it alone, `agy-review` kills `agy models` and what it started. On its own timeout it
+    kills `agy models` and ends its descendants from a snapshot of their PIDs: best effort, not guaranteed.
   - The `/usage` reader no longer waits for the Argon group, which left the panel: every read lasted until its deadline
     (25 s for `limits` and `run`, 4 s for `check`). It now ends when the panel is drawn.
 

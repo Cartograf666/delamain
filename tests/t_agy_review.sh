@@ -573,6 +573,11 @@ check "$(AGENT_HUB_AGY_REVIEW_MODEL=$A4 $B/agy-review limits --json --from-file 
 rm -f $R/agy-limits.json; FAKE_AGY_PANEL=$P/panel-old-cut.txt dry; check $? 3 "positive control: another gemini model is refused by the 5 % that cut panel did show"
 sed 's/99\.95%/5.00%/' $PANEL > $P/panel-low.txt
 rm -f $R/agy-limits.json; FAKE_AGY_PANEL=$P/panel-low.txt dry --model $A4; check $? 3 "positive control: a complete two-group panel serves the standalone Argon from the Gemini bar"
+# the panel's text is spaced as the terminal draws it: completeness is judged on the same normalised text as the bars
+sed 's/Within each group/Within  each group/' $P/panel-low.txt > $P/panel-low-spaced.txt
+grep -q 'Within  each group' $P/panel-low-spaced.txt; check $? 0 "the spaced panel has two spaces in its footnote"
+rm -f $R/agy-limits.json; FAKE_AGY_PANEL=$P/panel-low-spaced.txt $B/agy-review check --model $A4 > $P/c.out 2>&1
+check "$?-$(grep -c 'weekly quota left 5 %, below 20 %' $P/c.out)" "1-1" "…and check refuses the standalone Argon at Gemini 5 %, below 20 %"
 unset FAKE_AGY_MODELS FAKE_AGY_PANEL
 
 # ======== limits never hands out the retired key, whatever wrote the cache

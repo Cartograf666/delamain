@@ -340,8 +340,9 @@ most twice (a real review needed one or two resumes).
 
 **Cost.** Measured with Gemini 4 Argon, October 2026 (agy no longer offers it as a model of its own): one review of a
 real change took 6–12 minutes and 6–13 % of a Pro week's Argon quota, so roughly eight to fifteen reviews a week. The
-current default has no measured figure yet. Keep it a second opinion for changes where a miss is expensive, not a review
-of every change.
+current default, `gemini-4-neon-high` (measured 2026-12-01, two reviews, one run each): 1.7–2.4 % of the Gemini weekly
+quota and 7–8 % of the 5-hour window per review, 7–8.5 minutes; Neon, Carbon and Hydrogen share that group. Keep it a
+second opinion for changes where a miss is expensive, not a review of every change.
 
 ## Structured outcome evidence
 
