@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.31 — 2026-12-03
+
 - **`agy-review` works with the models agy offers now, and `check` no longer passes a reviewer whose model is gone.**
   agy 1.5.21 lists no standalone Gemini 4 Argon, the old default: a review started with it failed in the background,
   while `agy-review check` exited 0.
