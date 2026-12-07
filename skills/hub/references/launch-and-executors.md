@@ -95,7 +95,8 @@ Claude reviewers keep their repository cwd and must follow the brief's prohibiti
 **A second opinion** is optional and the hub's call, never a requirement of a class. When a miss would be costly (money,
 migrations, permissions, masking) and the other reviewer's quota allows, `hub reviewer --second --for <class> --author
 <role>` prints the first available entry other than the primary one: usually an entry marked `"second": true`, such as the
-bundled `delamain:agy-review` (Gemini 4 Argon through Antigravity CLI; 6–13 % of a Pro week's Argon quota per review).
+bundled `delamain:agy-review` (a Gemini model through Antigravity CLI, default Neon High; a review by Gemini 4 Argon, the
+October 2026 default, took 6–13 % of a Pro week's Argon quota).
 Start it beside the primary review with its own role or run name and verify its findings the same way. Exit 1 only means
 there is no second opinion: the primary review stands.
 
@@ -227,7 +228,7 @@ These are the defaults of the plugin's author, each paid for by an incident or a
     (`hub reviewer --second`, *Reviews* above): its decision, never a default. *Why:* a review costs a full read of the
     diff and its context, and a second reviewer of the same vendor on the same risk mostly finds the same thing twice; a
     narrower brief gets more out of one reader. Another vendor misses other things: in a trial on two real merge requests
-    Google's Argon and Codex found about as many real defects, and different ones.
+    Google's Gemini 4 Argon (October 2026) and Codex found about as many real defects, and different ones.
 11. **The reviewer is a different model from the author.** *Why:* a reader of the author's own model reads the code
     the way it was written and returns a confident summary, which reads like agreement.
 12. **A question's due time is no reason to hold ready work while the owner is reachable, and never invent a gate the

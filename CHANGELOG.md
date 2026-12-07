@@ -55,6 +55,34 @@
 
 - **A question or blocker stands on its hub's sign,** in the tower's colour, with thick lines and a minimum size from afar; other signs keep off its place.
 
+## 1.0.31 — 2026-12-03
+
+- **`agy-review` works with the models agy offers now, and `check` no longer passes a reviewer whose model is gone.**
+  agy 1.5.21 lists no standalone Gemini 4 Argon, the old default: a review started with it failed in the background,
+  while `agy-review check` exited 0.
+  - The default model is `gemini-4-neon-high`; `--model` and `AGENT_HUB_AGY_REVIEW_MODEL` still win.
+  - `run` (with `--dry-run` too) and `check` look the model up in `agy models`. For an id that is not listed, `run`
+    refuses (exit 3) before it creates anything and `check` exits 1; the message names the model and lists the gemini
+    ids. An `agy models` that cannot be read (no network, not signed in) is not a refusal, and the output says so.
+    `check` takes `--model`.
+  - The floor (`--min-left`, `AGENT_HUB_AGY_REVIEW_MIN_LEFT`) applies to the weekly bar of the `/usage` group that serves
+    the model: Gemini for `gemini-*`, Claude + GPT for `claude-*` and `gpt-*`. The older panel with a third group is
+    still read, and there a standalone `gemini-4-argon-*` model is judged by the Argon group's bar. From a cut panel
+    that stops before that group's heading, its quota is unknown rather than the Gemini bar.
+  - `limits --json` no longer has `argon_weekly_remaining`, also when it answers from an older cache. The new
+    model-neutral keys are `review_model` and `review_weekly_remaining` (the weekly figure of that model's group; added
+    to the answer, not cached). An `agy-limits.json` written by 1.0.30 or earlier is still read; its Argon figure counts
+    only for a standalone `gemini-4-argon-*` model.
+  - A `/usage` panel cut off by the time limit is no longer cached, and `check` and `run` read the panel again when a
+    cached reading lacks the figure of the model's group: before, a missing figure passed the floor for ten minutes.
+    `limits --json --max-age` returns a fresh cache as it is.
+  - `agy models` ids of any length are read; the 64-character limit applies only to the id you pass.
+  - A `check` that the hub kills at its timeout takes `agy models` with it, because agy stays in the caller's process
+    group. On a `SIGTERM` sent to it alone, `agy-review` kills `agy models` and what it started. On its own timeout it
+    kills `agy models` and ends its descendants from a snapshot of their PIDs: best effort, not guaranteed.
+  - The `/usage` reader no longer waits for the Argon group, which left the panel: every read lasted until its deadline
+    (25 s for `limits` and `run`, 4 s for `check`). It now ends when the panel is drawn.
+
 ## 1.0.30 — 2026-11-30
 
 - Bind an `await` to a task and a pull or merge request to record first-attempt CI evidence from GitHub
@@ -627,7 +655,7 @@
   `/usage` panel through a pty, and `agy-review check` is the availability test for a reviewer entry (agy installed,
   Argon's weekly quota not known to be below 20 %). New hub-wide settings `AGENT_HUB_AGY_BIN`,
   `AGENT_HUB_AGY_REVIEW_MODEL` and `AGENT_HUB_AGY_REVIEW_MIN_LEFT`. A ready config entry and the design are in
-  [docs/reviewers.md](docs/reviewers.md#the-bundled-argon-reviewer-agy-review). Verified on macOS with agy 1.4.0; Linux is
+  [docs/reviewers.md](docs/reviewers.md#the-bundled-antigravity-reviewer-agy-review). Verified on macOS with agy 1.4.0; Linux is
   untested. Tests use a stand-in `agy` (`tests/fake_agy.py`).
 
 - **An optional second opinion from another vendor: `hub reviewer --second`.** The rule "a `risky` change gets the same
